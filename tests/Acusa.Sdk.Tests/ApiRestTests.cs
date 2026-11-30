@@ -46,11 +46,29 @@ public sealed class ApiRestTests : IDisposable
             {
                 var datos = JsonSerializer.SerializeToElement(payload);
                 Ordenes.Add(new Orden(empresa, tipo, datos, false, llave));
+                if (llave is not null && _ordenesPorLlave.TryGetValue(llave, out var anterior))
+                {
+                    if (anterior.Datos != datos.GetRawText())
+                    {
+                        return Task.FromResult(new ResultadoOrden(false, null, EjecutorCola.MensajeOrdenCambiada, null, false, anterior.Resultado.TareaId));
+                    }
+
+                    return Task.FromResult(anterior.Resultado);
+                }
+
                 _tareas++;
                 var tareaId = $"tarea{_tareas}";
-                return Task.FromResult(Responder(tipo, datos, tareaId));
+                var resultado = Responder(tipo, datos, tareaId);
+                if (llave is not null)
+                {
+                    _ordenesPorLlave[llave] = (datos.GetRawText(), resultado);
+                }
+
+                return Task.FromResult(resultado);
             }
         }
+
+        private readonly Dictionary<string, (string Datos, ResultadoOrden Resultado)> _ordenesPorLlave = [];
 
         private ResultadoOrden Responder(string tipo, JsonElement datos, string tareaId)
         {
@@ -666,6 +684,63 @@ public sealed class ApiRestTests : IDisposable
 
         var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
         Assert.Equal("referencia:EMPRESA1:FAC-0001:documento", creacion.Llave);
+    }
+
+    private static object FacturaConReferencia(string referencia, int unidades = 1) => new
+    {
+        concepto = "5",
+        clienteCodigo = "CLI1",
+        fecha = "2026-11-25",
+        formaPago = "01",
+        usoCfdi = "G03",
+        regimenFiscal = "601",
+        referencia,
+        movimientos = new[] { new { productoCodigo = "PR1", unidades, precio = 10 } },
+    };
+
+    [Fact]
+    public async Task CrearDocumento_ConReferenciaEIdempotencyKey_UsaLaReferenciaComoLlave()
+    {
+        using var solicitud = new HttpRequestMessage(HttpMethod.Post, $"/api/empresas/{Empresa1}/documentos/crear")
+        {
+            Content = JsonContent.Create(FacturaConReferencia("FAC-0002")),
+        };
+        solicitud.Headers.Add("Idempotency-Key", "llave-del-sistema-1");
+
+        await _http.SendAsync(solicitud);
+
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+        Assert.Equal("referencia:EMPRESA1:FAC-0002:documento", creacion.Llave);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_MismaReferenciaConYSinIdempotencyKey_DevuelveLaMismaFactura()
+    {
+        using var conLlave = new HttpRequestMessage(HttpMethod.Post, $"/api/empresas/{Empresa1}/documentos/crear")
+        {
+            Content = JsonContent.Create(FacturaConReferencia("FAC-0003")),
+        };
+        conLlave.Headers.Add("Idempotency-Key", "llave-del-sistema-2");
+        var primera = await _http.SendAsync(conLlave);
+
+        var segunda = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0003"));
+
+        Assert.Equal(HttpStatusCode.Created, primera.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, segunda.StatusCode);
+        var tareaPrimera = (await primera.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tareaId").GetString();
+        var tareaSegunda = (await segunda.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tareaId").GetString();
+        Assert.Equal(tareaPrimera, tareaSegunda);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_MismaReferenciaConOtrosDatos_Responde409()
+    {
+        await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0004"));
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0004", unidades: 3));
+
+        Assert.Equal(HttpStatusCode.Conflict, respuesta.StatusCode);
+        Assert.Equal(CodigosError.Conflicto, (await LeerErrorAsync(respuesta)).Codigo);
     }
 
     [Fact]

@@ -682,13 +682,13 @@ public static class ApiRest
         }
 
         var referencia = ReferenciaNueva(contexto);
+        var llaveDelDocumento = contexto.LlaveCon("documento");
+        var conReferenciaPedida = false;
         if (Texto(cuerpo["referencia"]) is { Length: > 0 } referenciaPedida)
         {
             referencia = referenciaPedida.Trim();
-            if (contexto.Llave is null)
-            {
-                contexto = contexto with { Llave = $"referencia:{contexto.Empresa}:{referencia}" };
-            }
+            llaveDelDocumento = $"referencia:{contexto.Empresa}:{referencia}:documento";
+            conReferenciaPedida = true;
         }
 
         string? serie = null;
@@ -707,7 +707,16 @@ public static class ApiRest
             formaPago = Texto(cuerpo["formaPago"]),
             usoCfdi = usoDelCfdi,
             partidas,
-        }, contexto.LlaveCon("documento"));
+        }, llaveDelDocumento);
+        if (conReferenciaPedida && creacion.Error == EjecutorCola.MensajeOrdenCambiada)
+        {
+            return Errores.Json(
+                409,
+                $"Ya existe una factura con la referencia {referencia} en esta empresa con otros datos; para repetirla envíe los mismos datos o use otra referencia.",
+                codigo: CodigosError.Conflicto,
+                tareaId: creacion.TareaId);
+        }
+
         if (!creacion.Ok)
         {
             return Responder(contexto, creacion, 201);

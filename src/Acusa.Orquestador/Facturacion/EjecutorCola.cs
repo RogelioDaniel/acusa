@@ -19,6 +19,8 @@ public interface IEjecutorOrdenes
 /// <summary>Ejecuta las órdenes por la cola de Central: las encola, avisa al worker y espera el resultado.</summary>
 public sealed class EjecutorCola(Almacen almacen, Notificador notificador, Opciones opciones) : IEjecutorOrdenes
 {
+    public const string MensajeOrdenCambiada = "La orden cambió respecto a un intento anterior con la misma llave.";
+
     public Task<ResultadoOrden> EncolarAsync(string clienteId, string empresa, string tipo, object payload, string? llave, CancellationToken ct)
     {
         var encolada = Encolar(clienteId, empresa, tipo, payload, llave);
@@ -74,7 +76,7 @@ public sealed class EjecutorCola(Almacen almacen, Notificador notificador, Opcio
             var r = almacen.EncolarIdempotente(clienteId, empresa, tipo, json, llave, PeticionActual.Texto);
             if (r.Conflicto)
             {
-                return (null, new ResultadoOrden(false, null, "La orden cambió respecto a un intento anterior con la misma llave.", null, false, r.Id));
+                return (null, new ResultadoOrden(false, null, MensajeOrdenCambiada, null, false, r.Id));
             }
 
             id = r.Id;
