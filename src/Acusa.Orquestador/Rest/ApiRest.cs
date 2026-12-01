@@ -16,6 +16,11 @@ public static class ApiRest
 
     private const int DireccionFiscal = 0;
     private const int DireccionEnvio = 1;
+    private const int LongitudMaximaReferencia = 20;
+    private const string AmbientePruebas = "pruebas";
+    private const string AmbienteProduccion = "produccion";
+    private const string PrefijoUuidDePruebas = "00000000-";
+    private const string CertificadoSatDePruebas = "NoCertificadoSAT=\"00000000000000000000\"";
 
     private static readonly string[] CamposDireccion = ["calle", "numeroExterior", "numeroInterior", "colonia", "codigoPostal", "municipio", "ciudad", "estado", "pais"];
 
@@ -259,7 +264,7 @@ public static class ApiRest
     private static async Task<IResult> CrearClienteAsync(Contexto contexto)
     {
         var cuerpo = contexto.Cuerpo!;
-        var errores = Requeridos(cuerpo, ("codigo", "Codigo"), ("razonSocial", "Razon social"), ("rfc", "Rfc"), ("codigoPostal", "Codigo postal"), ("pais", "Pais"));
+        var errores = Requeridos(cuerpo, ("codigo", "Código"), ("razonSocial", "Razón social"), ("rfc", "RFC"), ("codigoPostal", "Código postal"), ("pais", "País"));
         ValidarCodigoPostal(cuerpo, errores);
         if (errores.Count > 0)
         {
@@ -338,7 +343,7 @@ public static class ApiRest
         var codigo = contexto.Consulta("codigo");
         if (codigo.Length == 0)
         {
-            return Errores.Validacion(["Codigo no puede estar vacio"]);
+            return Errores.Validacion(["El campo Código no puede estar vacío"]);
         }
 
         var resultado = await contexto.Ejecutar(operacion, new { codigo }, null);
@@ -417,7 +422,7 @@ public static class ApiRest
     private static async Task<IResult> CrearDireccionAsync(Contexto contexto)
     {
         var cuerpo = contexto.Cuerpo!;
-        var errores = Requeridos(cuerpo, ("codigoPostal", "Codigo postal"), ("pais", "Pais"));
+        var errores = Requeridos(cuerpo, ("codigoPostal", "Código postal"), ("pais", "País"));
         ValidarCodigoPostal(cuerpo, errores);
         var tipo = LeerTipoDireccion(cuerpo, errores);
         if (errores.Count > 0)
@@ -457,11 +462,11 @@ public static class ApiRest
             errores.Add("No hay datos de dirección que actualizar");
         }
 
-        foreach (var campo in new[] { ("codigoPostal", "Codigo postal"), ("pais", "Pais") })
+        foreach (var campo in new[] { ("codigoPostal", "Código postal"), ("pais", "País") })
         {
             if (cuerpo[campo.Item1] is not null && string.IsNullOrWhiteSpace(Texto(cuerpo[campo.Item1])))
             {
-                errores.Add($"{campo.Item2} no puede estar vacio");
+                errores.Add($"El campo {campo.Item2} no puede estar vacío");
             }
         }
 
@@ -516,7 +521,7 @@ public static class ApiRest
     private static async Task<IResult> CrearProductoAsync(Contexto contexto)
     {
         var cuerpo = contexto.Cuerpo!;
-        var errores = Requeridos(cuerpo, ("codigo", "Codigo"), ("nombre", "Nombre"), ("unidadBase", "Unidad base"));
+        var errores = Requeridos(cuerpo, ("codigo", "Código"), ("nombre", "Nombre"), ("unidadBase", "Unidad base"));
         if (errores.Count > 0)
         {
             return Errores.Validacion(errores);
@@ -549,11 +554,11 @@ public static class ApiRest
     {
         var cuerpo = contexto.Cuerpo!;
         var errores = new List<string>();
-        foreach (var (campo, etiqueta) in new[] { ("concepto", "Concepto"), ("fecha", "Fecha"), ("formaPago", "Forma de pago"), ("usoCfdi", "Uso de CFDI"), ("regimenFiscal", "Regimen fiscal") })
+        foreach (var (campo, etiqueta) in new[] { ("concepto", "Concepto"), ("fecha", "Fecha"), ("formaPago", "Forma de pago"), ("usoCfdi", "Uso de CFDI"), ("regimenFiscal", "Régimen fiscal") })
         {
             if (string.IsNullOrWhiteSpace(Texto(cuerpo[campo])))
             {
-                errores.Add($"{etiqueta} no puede estar vacio");
+                errores.Add($"El campo {etiqueta} no puede estar vacío");
             }
         }
 
@@ -574,7 +579,12 @@ public static class ApiRest
 
         if (Texto(cuerpo["regimenFiscal"]) is { Length: > 0 } regimen && !FacturacionServicio.Regimenes.ContainsKey(regimen))
         {
-            errores.Add("Regimen fiscal no es una clave del SAT");
+            errores.Add("Régimen fiscal no es una clave del SAT");
+        }
+
+        if (Texto(cuerpo["referencia"])?.Trim() is { Length: > LongitudMaximaReferencia })
+        {
+            errores.Add($"Referencia admite hasta {LongitudMaximaReferencia} caracteres");
         }
 
         var clienteCodigo = ResolverCodigo(contexto, cuerpo, "clienteId", "clienteCodigo", TipoCliente, "Cliente", errores);
@@ -686,7 +696,7 @@ public static class ApiRest
         var conReferenciaPedida = false;
         if (Texto(cuerpo["referencia"]) is { Length: > 0 } referenciaPedida)
         {
-            referencia = referenciaPedida.Trim();
+            referencia = referenciaPedida.Trim().ToUpperInvariant();
             llaveDelDocumento = $"referencia:{contexto.Empresa}:{referencia}:documento";
             conReferenciaPedida = true;
         }
@@ -722,13 +732,28 @@ public static class ApiRest
             return Responder(contexto, creacion, 201);
         }
 
-        long? id = null;
-        if (ClaveDeDocumento(creacion.Datos, Texto(cuerpo["concepto"])!.Trim()) is { } clave)
+        if (ClaveDeDocumento(creacion.Datos, Texto(cuerpo["concepto"])!.Trim()) is not { } clave)
         {
-            id = contexto.Almacen.RegistrarRecurso(contexto.Quien.ClienteId, TipoDocumento, contexto.Empresa, clave);
+            return Responder(contexto, creacion, 201);
         }
 
-        return Responder(contexto, creacion, 201, id);
+        var id = contexto.Almacen.RegistrarRecurso(contexto.Quien.ClienteId, TipoDocumento, contexto.Empresa, clave);
+        if (!creacion.Repetida)
+        {
+            return Responder(contexto, creacion, 201, id);
+        }
+
+        var documento = DocumentoDeClave(clave);
+        var estadoActual = await contexto.Ejecutar(
+            Operaciones.DocumentoLeer,
+            new { concepto = documento.Concepto, serie = documento.Serie, folio = documento.Folio },
+            null);
+        if (!estadoActual.Ok)
+        {
+            return Responder(contexto, creacion, 201, id);
+        }
+
+        return Responder(contexto, estadoActual with { TareaId = creacion.TareaId }, 201, id);
     }
 
     private static async Task<IResult> BuscarDocumentoAsync(Contexto contexto)
@@ -738,7 +763,7 @@ public static class ApiRest
         var errores = new List<string>();
         if (concepto.Length == 0)
         {
-            errores.Add("Concepto no puede estar vacio");
+            errores.Add("El campo Concepto no puede estar vacío");
         }
 
         if (!long.TryParse(contexto.Consulta("folio"), NumberStyles.None, CultureInfo.InvariantCulture, out var folio) || folio <= 0)
@@ -791,6 +816,15 @@ public static class ApiRest
             uuid = valorUuid.GetString();
         }
 
+        if (string.IsNullOrWhiteSpace(uuid))
+        {
+            return Errores.Json(
+                422,
+                "CONTPAQi Comercial no devolvió error al timbrar, pero la factura no tiene UUID, así que no se considera timbrada. Revise que el concepto esté configurado para CFDI y consulte la factura antes de reintentar.",
+                codigo: CodigosError.OperacionFallida,
+                tareaId: emision.TareaId);
+        }
+
         string? xml = null;
         try
         {
@@ -814,9 +848,25 @@ public static class ApiRest
             documento.Folio,
             uuid,
             estado = "timbrada",
+            ambiente = AmbienteDelTimbrado(uuid, xml),
             xml,
             resultado = emision.Datos,
         });
+    }
+
+    private static string AmbienteDelTimbrado(string uuid, string? xml)
+    {
+        if (uuid.StartsWith(PrefijoUuidDePruebas, StringComparison.Ordinal))
+        {
+            return AmbientePruebas;
+        }
+
+        if (xml is not null && xml.Contains(CertificadoSatDePruebas, StringComparison.Ordinal))
+        {
+            return AmbientePruebas;
+        }
+
+        return AmbienteProduccion;
     }
 
     private static Task<IResult> CancelarAsync(Contexto contexto)
@@ -1012,9 +1062,12 @@ public static class ApiRest
         return codigo;
     }
 
-    private static (string Concepto, string? Serie, long Folio) Documento(RecursoAcusa recurso)
+    private static (string Concepto, string? Serie, long Folio) Documento(RecursoAcusa recurso) =>
+        DocumentoDeClave(recurso.Clave);
+
+    private static (string Concepto, string? Serie, long Folio) DocumentoDeClave(string clave)
     {
-        var partes = recurso.Clave.Split('|');
+        var partes = clave.Split('|');
         string? serie = null;
         if (partes[1].Length > 0)
         {
@@ -1161,7 +1214,7 @@ public static class ApiRest
     {
         if (Texto(cuerpo["codigoPostal"])?.Trim() is { Length: > 0 } codigoPostal && !(codigoPostal.Length == 5 && codigoPostal.All(char.IsAsciiDigit)))
         {
-            errores.Add("Codigo postal debe tener 5 digitos");
+            errores.Add("Código postal debe tener 5 dígitos");
         }
     }
 
@@ -1174,9 +1227,9 @@ public static class ApiRest
         }
 
         var referencia = contexto.Opciones.FacturacionPrefijoReferencia + sufijo;
-        if (referencia.Length > 20)
+        if (referencia.Length > LongitudMaximaReferencia)
         {
-            return referencia[..20];
+            return referencia[..LongitudMaximaReferencia];
         }
 
         return referencia;
@@ -1227,5 +1280,5 @@ public static class ApiRest
     }
 
     private static List<string> Requeridos(JsonObject cuerpo, params (string Campo, string Etiqueta)[] campos) =>
-        campos.Where(campo => string.IsNullOrWhiteSpace(Texto(cuerpo[campo.Campo]))).Select(campo => $"{campo.Etiqueta} no puede estar vacio").ToList();
+        campos.Where(campo => string.IsNullOrWhiteSpace(Texto(cuerpo[campo.Campo]))).Select(campo => $"El campo {campo.Etiqueta} no puede estar vacío").ToList();
 }

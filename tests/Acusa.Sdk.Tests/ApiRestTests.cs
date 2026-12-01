@@ -30,6 +30,10 @@ public sealed class ApiRestTests : IDisposable
 
         public HashSet<string> TiposSinRespuesta { get; } = [];
 
+        public string? UuidAlTimbrar { get; set; } = "AAAAAAAA-0000-4000-8000-000000000001";
+
+        public string? UuidDelDocumento { get; set; }
+
         public Task<ResultadoOrden> EncolarAsync(string clienteId, string empresa, string tipo, object payload, string? llave, CancellationToken ct)
         {
             lock (_candado)
@@ -53,7 +57,7 @@ public sealed class ApiRestTests : IDisposable
                         return Task.FromResult(new ResultadoOrden(false, null, EjecutorCola.MensajeOrdenCambiada, null, false, anterior.Resultado.TareaId));
                     }
 
-                    return Task.FromResult(anterior.Resultado);
+                    return Task.FromResult(anterior.Resultado with { Repetida = true });
                 }
 
                 _tareas++;
@@ -112,7 +116,12 @@ public sealed class ApiRestTests : IDisposable
 
             if (tipo == Operaciones.DocumentoEmitir)
             {
-                return Correcto(JsonSerializer.SerializeToElement(new { uuid = "AAAAAAAA-0000-4000-8000-000000000001" }), tareaId);
+                return Correcto(JsonSerializer.SerializeToElement(new { uuid = UuidAlTimbrar }), tareaId);
+            }
+
+            if (tipo == Operaciones.DocumentoLeer)
+            {
+                return Correcto(JsonSerializer.SerializeToElement(new { id = 40, concepto = datos.GetProperty("concepto").GetString(), serie = "A", folio = 7, uuid = UuidDelDocumento }), tareaId);
             }
 
             if (tipo == Operaciones.DocumentoObtenerArchivo)
@@ -301,7 +310,7 @@ public sealed class ApiRestTests : IDisposable
         var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/clientes/crear", new { codigo = "CLI1", razonSocial = "X", rfc = "XAXX010101000", codigoPostal = "06600" });
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
-        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("Pais"));
+        Assert.Contains("El campo País no puede estar vacío", (await LeerErrorAsync(respuesta)).Detalles);
     }
 
     [Fact]
@@ -741,6 +750,86 @@ public sealed class ApiRestTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, respuesta.StatusCode);
         Assert.Equal(CodigosError.Conflicto, (await LeerErrorAsync(respuesta)).Codigo);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ReferenciaDeMasDe20Caracteres_Responde422SinMandarLaOrden()
+    {
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("SINPRECIO-20261201-0001"));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains("Referencia admite hasta 20 caracteres", (await LeerErrorAsync(respuesta)).Detalles);
+        Assert.Empty(_worker.Ordenes);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ReferenciaEnMinusculas_UsaLaMismaLlaveQueEnMayusculas()
+    {
+        await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("fac-0006"));
+
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+        Assert.Equal("referencia:EMPRESA1:FAC-0006:documento", creacion.Llave);
+        Assert.Equal("FAC-0006", creacion.Payload.GetProperty("referencia").GetString());
+    }
+
+    [Fact]
+    public async Task CrearDocumento_MismaReferenciaYaTimbrada_DevuelveElUuidActual()
+    {
+        await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0007"));
+        _worker.UuidDelDocumento = "CCCCCCCC-0000-4000-8000-000000000003";
+
+        var repetida = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0007"));
+
+        Assert.Equal(HttpStatusCode.Created, repetida.StatusCode);
+        var cuerpo = await repetida.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("CCCCCCCC-0000-4000-8000-000000000003", cuerpo.GetProperty("resultado").GetProperty("uuid").GetString());
+        Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoLeer);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_PrimeraVez_NoVuelveALeerLaFactura()
+    {
+        await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", FacturaConReferencia("FAC-0008"));
+
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoLeer);
+    }
+
+    [Fact]
+    public async Task Timbrar_SinUuid_Responde422YNoDiceTimbrada()
+    {
+        var id = await CrearDocumentoAsync();
+        _worker.UuidAlTimbrar = null;
+
+        var respuesta = await _http.PostAsync($"/api/documentos/{id}/timbrar", null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        var error = await LeerErrorAsync(respuesta);
+        Assert.Equal(CodigosError.OperacionFallida, error.Codigo);
+        Assert.Contains(error.Detalles, detalle => detalle.Contains("no tiene UUID"));
+    }
+
+    [Fact]
+    public async Task Timbrar_ConCertificadoDePruebas_DevuelveAmbientePruebas()
+    {
+        var id = await CrearDocumentoAsync();
+        _worker.UuidAlTimbrar = "00000000-bb97-4d76-aa4a-db14742f57bb";
+
+        var respuesta = await _http.PostAsync($"/api/documentos/{id}/timbrar", null);
+
+        var cuerpo = await respuesta.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("timbrada", cuerpo.GetProperty("estado").GetString());
+        Assert.Equal("pruebas", cuerpo.GetProperty("ambiente").GetString());
+    }
+
+    [Fact]
+    public async Task Timbrar_ConUuidDelSat_DevuelveAmbienteProduccion()
+    {
+        var id = await CrearDocumentoAsync();
+
+        var respuesta = await _http.PostAsync($"/api/documentos/{id}/timbrar", null);
+
+        var cuerpo = await respuesta.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("produccion", cuerpo.GetProperty("ambiente").GetString());
     }
 
     [Fact]

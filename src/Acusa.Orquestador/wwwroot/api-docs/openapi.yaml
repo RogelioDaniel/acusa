@@ -550,6 +550,7 @@ paths:
                 folio: 65
                 uuid: 6f1c2a0e-5e67-4be9-9e2b-d16ec80023db
                 estado: timbrada
+                ambiente: produccion
                 xml: <?xml version="1.0" encoding="utf-8"?><cfdi:Comprobante Version="4.0" …>…</cfdi:Comprobante>
                 resultado:
                   documento: &id006
@@ -832,7 +833,7 @@ components:
           example:
             codigo: validacion
             detalles:
-            - Pais no puede estar vacio
+            - El campo País no puede estar vacío
             idCorrelacion: 9f3c1a7e52b04d68
   schemas:
     Error:

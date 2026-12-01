@@ -469,7 +469,7 @@ function vistaDevs(raiz) {
       bloque("Dirección base", base),
       bloque("Autenticación", "Authorization: Bearer <llave de API ak_…>"),
       bloque("Flujo de una factura", "clientes/crear  →  productos/crear  →  documentos/crear  →  documentos/{id}/timbrar  →  documentos/{id}/descargar-xml"),
-      bloque("Respuesta de timbrado", `{ "uuid": "…", "estado": "timbrada", "xml": "<cfdi:Comprobante …>" }`),
+      bloque("Respuesta de timbrado", `{ "uuid": "…", "estado": "timbrada", "ambiente": "pruebas | produccion", "xml": "<cfdi:Comprobante …>" }`),
       h("p", { class: "nota", style: "margin-top:10px" }, "Espera hasta 30 s; después responde 202 con la tarea. Errores: { codigo, detalles }.")),
     tarjetaSesion(),
     catalogo);
