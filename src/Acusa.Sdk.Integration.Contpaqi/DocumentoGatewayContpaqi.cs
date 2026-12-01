@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using Acusa.Sdk.Application;
 using Acusa.Sdk.Application.Clientes;
@@ -23,6 +23,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
     // El uso del CFDI NO es un campo del documento: el SDK responde 73 «el nombre del campo es inválido» a CUSOCFDI. Vive en el
     // cliente (cliente.actualizar), de donde lo toma Comercial al timbrar.
     private const string CampoFormaPago = "CMETODOPAG";
+    private const string CampoMaximoMovimientos = "CMAXIMOMOVTOS";
 
     public Task<Documento?> BuscarAsync(string concepto, string serie, long folio, CancellationToken ct) =>
         sesion.EjecutarAsync(() => Liberando(() => Buscar(concepto, serie, folio)));
@@ -329,6 +330,14 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             return Invalido($"No existe el concepto {documento.Concepto}.", concepto);
         }
 
+        var maximoMovimientos = MaximoMovimientosDelConcepto();
+        if (maximoMovimientos > 0 && documento.Partidas.Count > maximoMovimientos)
+        {
+            return new ResultadoCrearDocumento(
+                TipoResultadoCrear.Invalido,
+                Mensaje: $"El concepto {documento.Concepto} admite hasta {maximoMovimientos} movimientos por documento y la factura trae {documento.Partidas.Count}. Divida la factura o aumente el número máximo de movimientos del concepto en CONTPAQi Comercial.");
+        }
+
         var estructura = new TDocumento
         {
             aCodConcepto = documento.Concepto,
@@ -358,8 +367,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                 : traza.Llamar($"fSetDatoDocumento('CREFERENCIA','{documento.Referencia}')", () => SdkNative.fSetDatoDocumento("CREFERENCIA", documento.Referencia));
             if (e != 0)
             {
-                Cancelar();
-                return Error("fSetDatoDocumento(CREFERENCIA)", e);
+                return ErrorConDocumentoIncompleto(id, "fSetDatoDocumento(CREFERENCIA)", e);
             }
 
             if (documento.FormaPago is { } forma)
@@ -367,8 +375,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                 e = traza.Llamar($"fSetDatoDocumento('{CampoFormaPago}','{forma}')", () => SdkNative.fSetDatoDocumento(CampoFormaPago, forma));
                 if (e != 0)
                 {
-                    Cancelar();
-                    return Error($"fSetDatoDocumento({CampoFormaPago})", e);
+                    return ErrorConDocumentoIncompleto(id, $"fSetDatoDocumento({CampoFormaPago})", e);
                 }
             }
 
@@ -390,8 +397,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                     () => SdkNative.fAltaMovimiento(id, ref idMovimiento, ref movimiento));
                 if (e != 0)
                 {
-                    Cancelar();
-                    return Error($"fAltaMovimiento(partida {indice})", e);
+                    return ErrorConDocumentoIncompleto(id, $"fAltaMovimiento(partida {indice})", e);
                 }
 
                 if (partida.Precio > 0)
@@ -400,8 +406,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                     e = traza.Llamar($"fSetDatoMovimiento('CPRECIO','{precio}')", () => SdkNative.fSetDatoMovimiento("CPRECIO", precio));
                     if (e != 0)
                     {
-                        Cancelar();
-                        return Error($"fSetDatoMovimiento(CPRECIO, partida {indice})", e);
+                        return ErrorConDocumentoIncompleto(id, $"fSetDatoMovimiento(CPRECIO, partida {indice})", e);
                     }
                 }
 
@@ -422,8 +427,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                     e = traza.Llamar("fEditarMovimiento()", SdkNative.fEditarMovimiento);
                     if (e != 0)
                     {
-                        Cancelar();
-                        return Error($"fEditarMovimiento (partida {indice})", e);
+                        return ErrorConDocumentoIncompleto(id, $"fEditarMovimiento (partida {indice})", e);
                     }
 
                     foreach (var (campo, porcentaje) in impuestos)
@@ -433,8 +437,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                         if (e != 0)
                         {
                             traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
-                            Cancelar();
-                            return Error($"fSetDatoMovimiento({campo}, partida {indice})", e);
+                            return ErrorConDocumentoIncompleto(id, $"fSetDatoMovimiento({campo}, partida {indice})", e);
                         }
                     }
 
@@ -442,8 +445,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                     if (e != 0)
                     {
                         traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
-                        Cancelar();
-                        return Error($"fGuardaMovimiento (partida {indice})", e);
+                        return ErrorConDocumentoIncompleto(id, $"fGuardaMovimiento (partida {indice})", e);
                     }
                 }
             }
@@ -451,8 +453,7 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             e = traza.Llamar("fGuardaDocumento()", SdkNative.fGuardaDocumento);
             if (e != 0)
             {
-                Cancelar();
-                return Error("fGuardaDocumento", e);
+                return ErrorConDocumentoIncompleto(id, "fGuardaDocumento", e);
             }
         }
         catch
@@ -475,6 +476,67 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
 
     private void Cancelar() =>
         traza.Llamar("fCancelarModificacionDocumento()", SdkNative.fCancelarModificacionDocumento);
+
+    private int MaximoMovimientosDelConcepto()
+    {
+        var valor = new StringBuilder(64);
+        var lectura = traza.Llamar(
+            $"fLeeDatoConceptoDocto('{CampoMaximoMovimientos}')",
+            () => SdkNative.fLeeDatoConceptoDocto(CampoMaximoMovimientos, valor, valor.Capacity),
+            valor: () => valor.ToString().Trim());
+        if (lectura != 0)
+        {
+            return 0;
+        }
+
+        return (int)Decimal(valor.ToString().Trim());
+    }
+
+    private ResultadoCrearDocumento ErrorConDocumentoIncompleto(int idDocumento, string funcion, int codigo)
+    {
+        Cancelar();
+        var situacionDelDocumento = CancelarDocumentoIncompleto(idDocumento);
+        return new ResultadoCrearDocumento(
+            TipoResultadoCrear.ErrorSdk,
+            Mensaje: $"{funcion} = {codigo}: {SdkNative.Mensaje(codigo)} {situacionDelDocumento}",
+            CodigoSdk: codigo);
+    }
+
+    private string CancelarDocumentoIncompleto(int idDocumento)
+    {
+        var busqueda = traza.Llamar($"fBuscarIdDocumento({idDocumento})", () => SdkNative.fBuscarIdDocumento(idDocumento));
+        if (busqueda == SdkNative.NoEncontrado)
+        {
+            return "No quedó ningún documento en CONTPAQi Comercial.";
+        }
+
+        if (busqueda != 0)
+        {
+            return $"No se pudo revisar si quedó el documento {idDocumento} en CONTPAQi Comercial (fBuscarIdDocumento = {busqueda}); revíselo antes de reintentar.";
+        }
+
+        var concepto = Campo("CCODIGOCONCEPTO");
+        var serie = Campo("CSERIEDOCUMENTO");
+        var folio = ((long)Decimal(Campo("CFOLIO"))).ToString(CultureInfo.InvariantCulture);
+        var descripcion = $"con folio {folio} (concepto {concepto}, serie {serie})";
+        if (string.IsNullOrWhiteSpace(serie))
+        {
+            descripcion = $"con folio {folio} (concepto {concepto})";
+        }
+
+        var resultado = traza.Llamar($"fBuscarDocumento('{concepto}','{serie}','{folio}')", () => SdkNative.fBuscarDocumento(concepto, serie, folio));
+        if (resultado == 0)
+        {
+            resultado = traza.Llamar("fCancelaDocumento()", SdkNative.fCancelaDocumento);
+        }
+
+        if (resultado != 0)
+        {
+            return $"El documento {descripcion} quedó incompleto y no se pudo cancelar ({resultado}: {SdkNative.Mensaje(resultado)}); cancélelo desde CONTPAQi Comercial.";
+        }
+
+        return $"El documento {descripcion} que alcanzó a crearse quedó cancelado en CONTPAQi Comercial, sin timbrar.";
+    }
 
     private static ResultadoCrearDocumento Error(string funcion, int codigo) =>
         new(TipoResultadoCrear.ErrorSdk, Mensaje: $"{funcion} = {codigo}: {SdkNative.Mensaje(codigo)}", CodigoSdk: codigo);

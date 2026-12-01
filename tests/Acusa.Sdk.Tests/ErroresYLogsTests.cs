@@ -7,8 +7,8 @@ using Acusa.Orquestador;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -21,6 +21,7 @@ public sealed class ErroresSdkTests
     [InlineData(120115, "almacén")]
     [InlineData(120146, "concepto")]
     [InlineData(120513, "lista de precios")]
+    [InlineData(135602, "máximo de movimientos")]
     public void Traducir_CodigoConocido_ExplicaYConservaTextoTecnico(int codigo, string menciona)
     {
         var (mensaje, tecnico) = ErroresSdk.Traducir(codigo, $"fAltaMovimiento = {codigo}: texto del SDK");
@@ -215,7 +216,7 @@ public sealed class ErroresApiTests : IDisposable
 
         Assert.Equal((HttpStatusCode)422, respuesta.StatusCode);
         Assert.Equal(CodigosError.Validacion, error.Codigo);
-        Assert.Contains(error.Detalles, detalle => detalle.Contains("Codigo"));
+        Assert.Contains("El campo Código no puede estar vacío", error.Detalles);
         Assert.Contains(error.Detalles, detalle => detalle.Contains("Nombre"));
         Assert.Contains(error.Detalles, detalle => detalle.Contains("Unidad base"));
     }

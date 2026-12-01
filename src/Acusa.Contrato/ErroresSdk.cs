@@ -10,6 +10,7 @@ public static partial class ErroresSdk
         [120115] = "El almacén indicado en el movimiento no existe en la empresa. Use el código de un almacén registrado en CONTPAQi Comercial.",
         [120146] = "El concepto de documento indicado no existe en la empresa. Use el código de un concepto registrado en CONTPAQi Comercial.",
         [120513] = "CONTPAQi Comercial no pudo guardar el registro porque le falta una lista de precios. Revise la configuración de la empresa.",
+        [135602] = "La factura rebasa el número máximo de movimientos que permite el concepto en CONTPAQi Comercial. Divida la factura o aumente el máximo en la configuración del concepto.",
     };
 
     public static (string Mensaje, string? Tecnico) Traducir(int? codigo, string? mensajeSdk)
