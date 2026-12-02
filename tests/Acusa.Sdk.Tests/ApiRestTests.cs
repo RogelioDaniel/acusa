@@ -26,7 +26,16 @@ public sealed class ApiRestTests : IDisposable
 
         public List<Orden> Ordenes { get; } = [];
 
-        public Dictionary<(string Cliente, int Tipo), JsonObject> Direcciones { get; } = [];
+        public List<JsonObject> ListaDirecciones { get; } = [];
+
+        public Dictionary<(string Cliente, int Tipo), JsonObject> Direcciones =>
+            ListaDirecciones
+                .GroupBy(direccion => (direccion["codigoCliente"]!.GetValue<string>(), direccion["tipo"]!.GetValue<int>()))
+                .ToDictionary(grupo => grupo.Key, grupo => grupo.First());
+
+        public bool SinVariasDirecciones { get; set; }
+
+        private int _ultimaDireccion;
 
         public HashSet<string> TiposSinRespuesta { get; } = [];
 
@@ -95,8 +104,46 @@ public sealed class ApiRestTests : IDisposable
             if (tipo == Operaciones.DireccionCrear)
             {
                 var direccion = JsonNode.Parse(datos.GetRawText())!.AsObject();
-                Direcciones[(direccion["codigoCliente"]!.GetValue<string>(), direccion["tipo"]!.GetValue<int>())] = direccion;
-                return Correcto(datos, tareaId);
+                var clave = (direccion["codigoCliente"]!.GetValue<string>(), direccion["tipo"]!.GetValue<int>());
+                if (Direcciones.TryGetValue(clave, out var existente))
+                {
+                    direccion["idDireccion"] = existente["idDireccion"]!.GetValue<int>();
+                    ListaDirecciones[ListaDirecciones.IndexOf(existente)] = direccion;
+                    return Correcto(JsonSerializer.SerializeToElement(direccion), tareaId);
+                }
+
+                return Correcto(JsonSerializer.SerializeToElement(AgregarDireccion(direccion)), tareaId);
+            }
+
+            if (tipo is Operaciones.DireccionesLeer or Operaciones.DireccionAgregar or Operaciones.DireccionActualizar && SinVariasDirecciones)
+            {
+                return new ResultadoOrden(false, null, $"Este worker no implementa '{tipo}'.", null, false, tareaId);
+            }
+
+            if (tipo == Operaciones.DireccionesLeer)
+            {
+                var codigoCliente = datos.GetProperty("codigoCliente").GetString();
+                var delCliente = ListaDirecciones.Where(direccion => direccion["codigoCliente"]!.GetValue<string>() == codigoCliente).ToList();
+                return Correcto(JsonSerializer.SerializeToElement(delCliente), tareaId);
+            }
+
+            if (tipo == Operaciones.DireccionAgregar)
+            {
+                return Correcto(JsonSerializer.SerializeToElement(AgregarDireccion(JsonNode.Parse(datos.GetRawText())!.AsObject())), tareaId);
+            }
+
+            if (tipo == Operaciones.DireccionActualizar)
+            {
+                var cambios = JsonNode.Parse(datos.GetRawText())!.AsObject();
+                var idDireccion = cambios["idDireccion"]!.GetValue<int>();
+                var existente = ListaDirecciones.FirstOrDefault(direccion => direccion["idDireccion"]!.GetValue<int>() == idDireccion);
+                if (existente is null)
+                {
+                    return new ResultadoOrden(false, null, $"La dirección {idDireccion} no es del cliente.", null, false, tareaId);
+                }
+
+                ListaDirecciones[ListaDirecciones.IndexOf(existente)] = cambios;
+                return Correcto(JsonSerializer.SerializeToElement(cambios), tareaId);
             }
 
             if (tipo == Operaciones.ClienteCrear && datos.GetProperty("codigo").GetString() == "EXISTE")
@@ -133,6 +180,14 @@ public sealed class ApiRestTests : IDisposable
         }
 
         private static ResultadoOrden Correcto(JsonElement datos, string tareaId) => new(true, datos, null, null, false, tareaId);
+
+        private JsonObject AgregarDireccion(JsonObject direccion)
+        {
+            _ultimaDireccion++;
+            direccion["idDireccion"] = _ultimaDireccion + 100;
+            ListaDirecciones.Add(direccion);
+            return direccion;
+        }
     }
 
     private readonly string _base = Path.Combine(Path.GetTempPath(), $"acusa-rest-{Guid.NewGuid():N}.db");
@@ -830,6 +885,178 @@ public sealed class ApiRestTests : IDisposable
 
         var cuerpo = await respuesta.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("produccion", cuerpo.GetProperty("ambiente").GetString());
+    }
+
+    private async Task<JsonElement> CrearEnvioAsync(long idCliente, string calle)
+    {
+        var respuesta = await _http.PostAsJsonAsync($"/api/clientes/{idCliente}/direcciones/crear", new { tipoDireccion = 1, calle, codigoPostal = "64000", pais = "México" });
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        return (await respuesta.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("resultado");
+    }
+
+    [Fact]
+    public async Task CrearDireccion_DosDeEnvio_CadaUnaConSuDireccionId()
+    {
+        var id = await CrearClienteAsync();
+
+        var primera = await CrearEnvioAsync(id, "Av. Constitución 200");
+        var segunda = await CrearEnvioAsync(id, "Calle Hidalgo 15");
+
+        Assert.NotEqual(primera.GetProperty("direccionId").GetInt64(), segunda.GetProperty("direccionId").GetInt64());
+        Assert.False(segunda.TryGetProperty("idDireccion", out _));
+        Assert.Equal(2, _worker.ListaDirecciones.Count(direccion => direccion["tipo"]!.GetValue<int>() == 1));
+    }
+
+    [Fact]
+    public async Task CrearDireccion_SegundaFiscal_Responde409ConElMotivoDelSat()
+    {
+        var id = await CrearClienteAsync();
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/clientes/{id}/direcciones/crear", new { tipoDireccion = 0, codigoPostal = "64000", pais = "México" });
+
+        Assert.Equal(HttpStatusCode.Conflict, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("solo puede tener uno"));
+    }
+
+    [Fact]
+    public async Task LeerDirecciones_SoloEnvio_DevuelveTodasConSuDireccionId()
+    {
+        var id = await CrearClienteAsync();
+        await CrearEnvioAsync(id, "Av. Constitución 200");
+        await CrearEnvioAsync(id, "Calle Hidalgo 15");
+
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/clientes/{id}/direcciones/consultar?tipoDireccion=1");
+
+        var direcciones = respuesta.GetProperty("resultado");
+        Assert.Equal(2, direcciones.GetArrayLength());
+        Assert.All(direcciones.EnumerateArray(), direccion => Assert.True(direccion.GetProperty("direccionId").GetInt64() > 0));
+    }
+
+    [Fact]
+    public async Task LeerDirecciones_MismaDireccion_ConservaElMismoDireccionId()
+    {
+        var id = await CrearClienteAsync();
+        var creada = await CrearEnvioAsync(id, "Av. Constitución 200");
+
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/clientes/{id}/direcciones/consultar?tipoDireccion=1");
+
+        Assert.Equal(creada.GetProperty("direccionId").GetInt64(), respuesta.GetProperty("resultado")[0].GetProperty("direccionId").GetInt64());
+    }
+
+    [Fact]
+    public async Task ActualizarDireccion_PorDireccionId_CambiaSoloEsaDireccion()
+    {
+        var id = await CrearClienteAsync();
+        var primera = await CrearEnvioAsync(id, "Av. Constitución 200");
+        var segunda = await CrearEnvioAsync(id, "Calle Hidalgo 15");
+
+        var respuesta = await _http.PatchAsJsonAsync($"/api/clientes/{id}/direcciones/actualizar", new { direccionId = segunda.GetProperty("direccionId").GetInt64(), calle = "Calle Juárez 8" });
+
+        Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+        var calles = _worker.ListaDirecciones.Where(direccion => direccion["tipo"]!.GetValue<int>() == 1).Select(direccion => direccion["calle"]!.GetValue<string>()).ToList();
+        Assert.Equal(["Av. Constitución 200", "Calle Juárez 8"], calles);
+        var actualizacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DireccionActualizar).Payload;
+        Assert.Equal("64000", actualizacion.GetProperty("codigoPostal").GetString());
+        Assert.NotEqual(primera.GetProperty("direccionId").GetInt64(), segunda.GetProperty("direccionId").GetInt64());
+    }
+
+    [Fact]
+    public async Task ActualizarDireccion_EnvioSinDireccionIdConVarias_Responde422()
+    {
+        var id = await CrearClienteAsync();
+        await CrearEnvioAsync(id, "Av. Constitución 200");
+        await CrearEnvioAsync(id, "Calle Hidalgo 15");
+
+        var respuesta = await _http.PatchAsJsonAsync($"/api/clientes/{id}/direcciones/actualizar", new { tipoDireccion = 1, calle = "Calle Juárez 8" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("indique en direccionId"));
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo is Operaciones.DireccionCrear or Operaciones.DireccionActualizar && orden.Payload.GetProperty("tipo").GetInt32() == 1);
+    }
+
+    [Fact]
+    public async Task ActualizarDireccion_DireccionIdDeOtroCliente_Responde422()
+    {
+        var id = await CrearClienteAsync();
+        var otro = await CrearClienteAsync("CLI2");
+        var ajena = await CrearEnvioAsync(otro, "Calle Hidalgo 15");
+
+        var respuesta = await _http.PatchAsJsonAsync($"/api/clientes/{id}/direcciones/actualizar", new { direccionId = ajena.GetProperty("direccionId").GetInt64(), calle = "Calle Juárez 8" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.DireccionActualizar);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ConDireccionEnvioId_MandaLaDireccionDeComercial()
+    {
+        var id = await CrearClienteAsync();
+        await CrearEnvioAsync(id, "Av. Constitución 200");
+        var segunda = await CrearEnvioAsync(id, "Calle Hidalgo 15");
+        var idEnComercial = _worker.ListaDirecciones.Last()["idDireccion"]!.GetValue<int>();
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", new
+        {
+            concepto = "5",
+            clienteId = id,
+            fecha = "2026-12-01",
+            formaPago = "01",
+            usoCfdi = "G03",
+            regimenFiscal = "601",
+            direccionEnvioId = segunda.GetProperty("direccionId").GetInt64(),
+            movimientos = new[] { new { productoCodigo = "PR1", unidades = 1, precio = 10 } },
+        });
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear).Payload;
+        Assert.Equal(idEnComercial, creacion.GetProperty("idDireccionEnvio").GetInt32());
+    }
+
+    [Fact]
+    public async Task CrearDocumento_DireccionEnvioIdInexistente_Responde422SinCrear()
+    {
+        var id = await CrearClienteAsync();
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", new
+        {
+            concepto = "5",
+            clienteId = id,
+            fecha = "2026-12-01",
+            formaPago = "01",
+            usoCfdi = "G03",
+            regimenFiscal = "601",
+            direccionEnvioId = 9999,
+            movimientos = new[] { new { productoCodigo = "PR1", unidades = 1, precio = 10 } },
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.StartsWith("Dirección de envío"));
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+    }
+
+    [Fact]
+    public async Task CrearDireccion_WorkerAnteriorConEnvioExistente_Responde409()
+    {
+        _worker.SinVariasDirecciones = true;
+        var id = await CrearClienteAsync();
+        await CrearEnvioAsync(id, "Av. Constitución 200");
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/clientes/{id}/direcciones/crear", new { tipoDireccion = 1, codigoPostal = "64000", pais = "México" });
+
+        Assert.Equal(HttpStatusCode.Conflict, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("actualice el worker"));
+    }
+
+    [Fact]
+    public async Task LeerDirecciones_WorkerAnterior_LeeCadaTipoComoAntes()
+    {
+        _worker.SinVariasDirecciones = true;
+        var id = await CrearClienteAsync();
+
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/clientes/{id}/direcciones/consultar");
+
+        Assert.Equal(1, respuesta.GetProperty("resultado").GetArrayLength());
+        Assert.Equal(2, _worker.Ordenes.Count(orden => orden.Tipo == Operaciones.DireccionLeer));
     }
 
     [Fact]

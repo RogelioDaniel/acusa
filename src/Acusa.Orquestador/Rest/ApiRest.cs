@@ -13,6 +13,7 @@ public static class ApiRest
     public const string TipoCliente = "cliente";
     public const string TipoProducto = "producto";
     public const string TipoDocumento = "documento";
+    public const string TipoDireccion = "direccion";
 
     private const int DireccionFiscal = 0;
     private const int DireccionEnvio = 1;
@@ -322,7 +323,7 @@ public static class ApiRest
             return Results.Json(error, statusCode: 422);
         }
 
-        return Results.Json(new { id, tareaId = guardado.TareaId, resultado = ClienteConDireccion(cliente, guardado) }, statusCode: 201);
+        return Results.Json(new { id, tareaId = guardado.TareaId, resultado = ClienteConDireccion(contexto, codigo, cliente, guardado) }, statusCode: 201);
     }
 
     private static JsonObject DatosDeClienteNuevo(JsonObject cuerpo)
@@ -377,15 +378,15 @@ public static class ApiRest
     {
         var codigo = contexto.Recurso!.Clave;
         var tipos = new List<int> { DireccionFiscal, DireccionEnvio };
-        var tipoPedido = contexto.Consulta("tipoDireccion");
-        if (tipoPedido.Length == 0)
+        var tipoTexto = contexto.Consulta("tipoDireccion");
+        if (tipoTexto.Length == 0)
         {
-            tipoPedido = contexto.Consulta("tipo");
+            tipoTexto = contexto.Consulta("tipo");
         }
 
-        if (tipoPedido.Length > 0)
+        if (tipoTexto.Length > 0)
         {
-            if (!TipoDireccionValido(tipoPedido, out var tipoFiltrado))
+            if (!TipoDireccionValido(tipoTexto, out var tipoFiltrado))
             {
                 return Errores.Validacion(["Tipo de dirección debe ser 0 (fiscal) o 1 (envío)"]);
             }
@@ -393,15 +394,46 @@ public static class ApiRest
             tipos = [tipoFiltrado];
         }
 
+        var lectura = await contexto.Ejecutar(Operaciones.DireccionesLeer, new { codigoCliente = codigo }, null);
+        if (WorkerSinOperacion(lectura))
+        {
+            return await LeerDireccionesPorTipoAsync(contexto, tipos);
+        }
+
+        if (lectura.EnCurso)
+        {
+            return EnProceso(contexto, lectura.TareaId, contexto.Recurso.Id);
+        }
+
+        if (!lectura.Ok)
+        {
+            return Responder(contexto, lectura);
+        }
+
+        var direcciones = new JsonArray();
+        foreach (var direccion in DireccionesDe(lectura))
+        {
+            if (direccion["tipo"] is JsonValue valorTipo && valorTipo.TryGetValue<int>(out var tipo) && tipos.Contains(tipo))
+            {
+                direcciones.Add(ConDireccionId(contexto, codigo, direccion));
+            }
+        }
+
+        return Results.Json(new { id = contexto.Recurso.Id, tareaId = lectura.TareaId, resultado = direcciones });
+    }
+
+    private static async Task<IResult> LeerDireccionesPorTipoAsync(Contexto contexto, List<int> tipos)
+    {
+        var codigo = contexto.Recurso!.Clave;
         var direcciones = new JsonArray();
         string? ultimaTarea = null;
         foreach (var tipo in tipos)
         {
             var lectura = await contexto.Ejecutar(Operaciones.DireccionLeer, new { codigoCliente = codigo, tipo }, null);
             ultimaTarea = lectura.TareaId;
-            if (lectura.Ok && lectura.Datos is { } datos)
+            if (lectura.Ok && lectura.Datos is { ValueKind: JsonValueKind.Object } datos)
             {
-                direcciones.Add(JsonNode.Parse(datos.GetRawText()));
+                direcciones.Add(ConDireccionId(contexto, codigo, JsonNode.Parse(datos.GetRawText())!.AsObject()));
                 continue;
             }
 
@@ -431,15 +463,29 @@ public static class ApiRest
         }
 
         var codigo = contexto.Recurso!.Clave;
+        if (tipo == DireccionEnvio)
+        {
+            var agregada = await contexto.Ejecutar(Operaciones.DireccionAgregar, DatosDeDireccion(cuerpo, codigo, tipo), contexto.LlaveCon("agregar"));
+            if (!WorkerSinOperacion(agregada))
+            {
+                return RespuestaDeDireccion(contexto, agregada, 201, codigo);
+            }
+        }
+
         var existente = await contexto.Ejecutar(Operaciones.DireccionLeer, new { codigoCliente = codigo, tipo }, null);
         if (existente.EnCurso)
         {
             return EnProceso(contexto, existente.TareaId, contexto.Recurso.Id);
         }
 
+        if (existente.Ok && tipo == DireccionFiscal)
+        {
+            return Errores.Json(409, $"El cliente ya tiene domicilio fiscal y solo puede tener uno, el de su constancia del SAT; actualícelo con PATCH /api/clientes/{contexto.Recurso.Id}/direcciones/actualizar.");
+        }
+
         if (existente.Ok)
         {
-            return Errores.Json(409, $"El cliente ya tiene dirección de tipo {tipo}; actualícela con PATCH /api/clientes/{contexto.Recurso.Id}/direcciones/actualizar.");
+            return Errores.Json(409, $"El worker instalado admite una sola dirección de envío y el cliente ya la tiene; actualice el worker o actualícela con PATCH /api/clientes/{contexto.Recurso.Id}/direcciones/actualizar.");
         }
 
         if (!EsDireccionInexistente(existente))
@@ -448,7 +494,7 @@ public static class ApiRest
         }
 
         var guardado = await contexto.Ejecutar(Operaciones.DireccionCrear, DatosDeDireccion(cuerpo, codigo, tipo), contexto.Llave);
-        return Responder(contexto, guardado, 201, contexto.Recurso.Id);
+        return RespuestaDeDireccion(contexto, guardado, 201, codigo);
     }
 
     private static async Task<IResult> ActualizarDireccionAsync(Contexto contexto)
@@ -470,12 +516,33 @@ public static class ApiRest
             }
         }
 
+        var codigo = contexto.Recurso!.Clave;
+        int? idDireccion = null;
+        if (cuerpo["direccionId"] is { } nodoDireccion)
+        {
+            idDireccion = IdDireccionDelCliente(contexto, nodoDireccion, codigo, "direccionId", errores);
+        }
+
         if (errores.Count > 0)
         {
             return Errores.Validacion(errores);
         }
 
-        var codigo = contexto.Recurso!.Clave;
+        if (idDireccion is { } idPedido)
+        {
+            return await ActualizarDireccionPorIdAsync(contexto, cuerpo, codigo, idPedido);
+        }
+
+        if (tipo == DireccionEnvio)
+        {
+            var lectura = await contexto.Ejecutar(Operaciones.DireccionesLeer, new { codigoCliente = codigo }, null);
+            var envios = DireccionesDe(lectura).Count(direccion => TipoDe(direccion) == DireccionEnvio);
+            if (envios > 1)
+            {
+                return Errores.Validacion([$"El cliente tiene {envios} direcciones de envío; indique en direccionId cuál se actualiza"]);
+            }
+        }
+
         var existente = await contexto.Ejecutar(Operaciones.DireccionLeer, new { codigoCliente = codigo, tipo }, null);
         if (existente.EnCurso)
         {
@@ -492,31 +559,155 @@ public static class ApiRest
             return Responder(contexto, existente);
         }
 
-        var combinada = new JsonObject();
-        if (existente.Datos is { ValueKind: JsonValueKind.Object } actual)
+        JsonObject? actual = null;
+        if (existente.Datos is { ValueKind: JsonValueKind.Object } datosActuales)
         {
-            foreach (var campo in CamposDireccion)
+            actual = JsonNode.Parse(datosActuales.GetRawText())!.AsObject();
+        }
+
+        var combinada = CombinarDireccion(actual, cuerpo);
+        combinada["codigoCliente"] = codigo;
+        combinada["tipo"] = tipo;
+        var guardado = await contexto.Ejecutar(Operaciones.DireccionCrear, combinada, contexto.Llave);
+        return RespuestaDeDireccion(contexto, guardado, 200, codigo);
+    }
+
+    private static async Task<IResult> ActualizarDireccionPorIdAsync(Contexto contexto, JsonObject cuerpo, string codigo, int idDireccion)
+    {
+        var lectura = await contexto.Ejecutar(Operaciones.DireccionesLeer, new { codigoCliente = codigo }, null);
+        if (WorkerSinOperacion(lectura))
+        {
+            return Errores.Json(422, "El worker instalado no maneja varias direcciones por cliente; actualícelo para usar direccionId.", codigo: CodigosError.OperacionFallida);
+        }
+
+        if (lectura.EnCurso)
+        {
+            return EnProceso(contexto, lectura.TareaId, contexto.Recurso!.Id);
+        }
+
+        if (!lectura.Ok)
+        {
+            return Responder(contexto, lectura);
+        }
+
+        var actual = DireccionesDe(lectura).FirstOrDefault(direccion => IdDireccionDe(direccion) == idDireccion);
+        if (actual is null)
+        {
+            return Errores.Json(404, $"El cliente ya no tiene la dirección {Texto(cuerpo["direccionId"])} en CONTPAQi Comercial.");
+        }
+
+        var combinada = CombinarDireccion(actual, cuerpo);
+        combinada["codigoCliente"] = codigo;
+        combinada["tipo"] = TipoDe(actual);
+        combinada["idDireccion"] = idDireccion;
+        var guardado = await contexto.Ejecutar(Operaciones.DireccionActualizar, combinada, contexto.Llave);
+        return RespuestaDeDireccion(contexto, guardado, 200, codigo);
+    }
+
+    private static JsonObject CombinarDireccion(JsonObject? actual, JsonObject cambios)
+    {
+        var combinada = new JsonObject();
+        foreach (var campo in CamposDireccion)
+        {
+            if (actual?[campo] is { } valorActual && valorActual.GetValueKind() != JsonValueKind.Null)
             {
-                if (actual.TryGetProperty(campo, out var valor) && valor.ValueKind != JsonValueKind.Null)
-                {
-                    combinada[campo] = JsonNode.Parse(valor.GetRawText());
-                }
+                combinada[campo] = valorActual.DeepClone();
             }
         }
 
         foreach (var campo in CamposDireccion)
         {
-            if (cuerpo[campo] is { } valor)
+            if (cambios[campo] is { } valor)
             {
                 combinada[campo] = valor.DeepClone();
             }
         }
 
-        combinada["codigoCliente"] = codigo;
-        combinada["tipo"] = tipo;
-        var guardado = await contexto.Ejecutar(Operaciones.DireccionCrear, combinada, contexto.Llave);
-        return Responder(contexto, guardado, 200, contexto.Recurso.Id);
+        return combinada;
     }
+
+    private static IResult RespuestaDeDireccion(Contexto contexto, ResultadoOrden resultado, int estadoCorrecto, string codigoCliente)
+    {
+        if (!resultado.Ok || resultado.Datos is not { ValueKind: JsonValueKind.Object } datos)
+        {
+            return Responder(contexto, resultado, estadoCorrecto, contexto.Recurso!.Id);
+        }
+
+        var direccion = ConDireccionId(contexto, codigoCliente, JsonNode.Parse(datos.GetRawText())!.AsObject());
+        return Results.Json(new { id = contexto.Recurso!.Id, tareaId = resultado.TareaId, resultado = direccion }, statusCode: estadoCorrecto);
+    }
+
+    private static JsonObject ConDireccionId(Contexto contexto, string codigoCliente, JsonObject direccion)
+    {
+        var resultado = new JsonObject();
+        if (IdDireccionDe(direccion) is { } idDireccion)
+        {
+            resultado["direccionId"] = contexto.Almacen.RegistrarRecurso(contexto.Quien.ClienteId, TipoDireccion, contexto.Empresa, ClaveDeDireccion(codigoCliente, idDireccion));
+        }
+
+        foreach (var (nombre, valor) in direccion)
+        {
+            if (nombre != "idDireccion")
+            {
+                resultado[nombre] = valor?.DeepClone();
+            }
+        }
+
+        return resultado;
+    }
+
+    private static List<JsonObject> DireccionesDe(ResultadoOrden lectura)
+    {
+        if (!lectura.Ok || lectura.Datos is not { ValueKind: JsonValueKind.Array } datos)
+        {
+            return [];
+        }
+
+        return JsonNode.Parse(datos.GetRawText())!.AsArray().OfType<JsonObject>().ToList();
+    }
+
+    private static int? IdDireccionDe(JsonObject direccion)
+    {
+        if (direccion["idDireccion"] is JsonValue valor && valor.TryGetValue<int>(out var idDireccion) && idDireccion > 0)
+        {
+            return idDireccion;
+        }
+
+        return null;
+    }
+
+    private static int TipoDe(JsonObject direccion)
+    {
+        if (direccion["tipo"] is JsonValue valor && valor.TryGetValue<int>(out var tipo))
+        {
+            return tipo;
+        }
+
+        return DireccionFiscal;
+    }
+
+    private static string ClaveDeDireccion(string codigoCliente, int idDireccion) =>
+        $"{codigoCliente}|{idDireccion.ToString(CultureInfo.InvariantCulture)}";
+
+    private static int? IdDireccionDelCliente(Contexto contexto, JsonNode nodo, string codigoCliente, string etiqueta, List<string> errores)
+    {
+        var texto = Texto(nodo)?.Trim() ?? string.Empty;
+        var prefijo = codigoCliente + "|";
+        if (long.TryParse(texto, NumberStyles.None, CultureInfo.InvariantCulture, out var direccionId)
+            && contexto.Almacen.BuscarRecurso(contexto.Quien.ClienteId, TipoDireccion, direccionId) is { } recurso
+            && string.Equals(recurso.Empresa, contexto.Empresa, StringComparison.OrdinalIgnoreCase)
+            && recurso.Clave.StartsWith(prefijo, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(recurso.Clave[prefijo.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var idDireccion))
+        {
+            return idDireccion;
+        }
+
+        errores.Add($"{etiqueta}: no existe la dirección {texto} del cliente {codigoCliente}");
+        return null;
+    }
+
+    private static bool WorkerSinOperacion(ResultadoOrden resultado) =>
+        !resultado.Ok && !resultado.EnCurso && resultado.Error is { } error && error.Contains("no implementa", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<IResult> CrearProductoAsync(Contexto contexto)
     {
@@ -588,6 +779,12 @@ public static class ApiRest
         }
 
         var clienteCodigo = ResolverCodigo(contexto, cuerpo, "clienteId", "clienteCodigo", TipoCliente, "Cliente", errores);
+        int? idDireccionEnvio = null;
+        if (cuerpo["direccionEnvioId"] is { } nodoDireccionEnvio && clienteCodigo is not null)
+        {
+            idDireccionEnvio = IdDireccionDelCliente(contexto, nodoDireccionEnvio, clienteCodigo, "Dirección de envío", errores);
+        }
+
         var movimientos = (cuerpo["movimientos"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         if (movimientos.Count == 0)
         {
@@ -716,6 +913,7 @@ public static class ApiRest
             fecha = Texto(cuerpo["fecha"]),
             formaPago = Texto(cuerpo["formaPago"]),
             usoCfdi = usoDelCfdi,
+            idDireccionEnvio,
             partidas,
         }, llaveDelDocumento);
         if (conReferenciaPedida && creacion.Error == EjecutorCola.MensajeOrdenCambiada)
@@ -1146,7 +1344,7 @@ public static class ApiRest
         return null;
     }
 
-    private static JsonObject ClienteConDireccion(ResultadoOrden cliente, ResultadoOrden direccion)
+    private static JsonObject ClienteConDireccion(Contexto contexto, string codigo, ResultadoOrden cliente, ResultadoOrden direccion)
     {
         var resultado = new JsonObject();
         if (cliente.Datos is { ValueKind: JsonValueKind.Object } datosCliente)
@@ -1162,9 +1360,9 @@ public static class ApiRest
             }
         }
 
-        if (direccion.Datos is { } datosDireccion)
+        if (direccion.Datos is { ValueKind: JsonValueKind.Object } datosDireccion)
         {
-            resultado["direccion"] = JsonNode.Parse(datosDireccion.GetRawText());
+            resultado["direccion"] = ConDireccionId(contexto, codigo, JsonNode.Parse(datosDireccion.GetRawText())!.AsObject());
         }
 
         return resultado;

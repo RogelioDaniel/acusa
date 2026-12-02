@@ -99,7 +99,7 @@ paths:
                   estatus: 1
                   regimenFiscal: '601'
                   usoCfdi: G03
-                  direccion: &id002
+                  direccion:
                     codigoCliente: CLI0001
                     tipo: 0
                     calle: null
@@ -221,9 +221,45 @@ paths:
                 id: 12
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
                 resultado:
-                - *id002
+                - direccionId: 30
+                  codigoCliente: CLI0001
+                  tipo: 0
+                  calle: null
+                  numeroExterior: null
+                  numeroInterior: null
+                  colonia: null
+                  codigoPostal: '06600'
+                  municipio: null
+                  ciudad: null
+                  estado: null
+                  pais: México
+                - direccionId: 31
+                  codigoCliente: CLI0001
+                  tipo: 1
+                  calle: Av. Reforma
+                  numeroExterior: '100'
+                  numeroInterior: null
+                  colonia: null
+                  codigoPostal: '06600'
+                  municipio: null
+                  ciudad: null
+                  estado: null
+                  pais: México
+                - direccionId: 32
+                  codigoCliente: CLI0001
+                  tipo: 1
+                  calle: Calle Hidalgo
+                  numeroExterior: '15'
+                  numeroInterior: null
+                  colonia: null
+                  codigoPostal: '64000'
+                  municipio: null
+                  ciudad: null
+                  estado: null
+                  pais: México
         '404':
           $ref: '#/components/responses/Error'
+      description: Regresa todas las direcciones del cliente, la fiscal y las de envío, cada una con su `direccionId`. Con `tipoDireccion` se filtra por tipo.
   /api/clientes/{id}/direcciones/crear:
     post:
       tags:
@@ -252,6 +288,7 @@ paths:
                 id: 12
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
                 resultado:
+                  direccionId: 31
                   codigoCliente: CLI0001
                   tipo: 1
                   calle: Av. Reforma
@@ -267,6 +304,7 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+      description: Con `tipoDireccion` 0 guarda el domicilio fiscal; un cliente tiene uno solo y, si ya existe, responde 409. Con `tipoDireccion` 1 agrega otra dirección de envío, aunque el cliente ya tenga otras, y regresa su `direccionId`.
   /api/clientes/{id}/direcciones/actualizar:
     patch:
       tags:
@@ -281,8 +319,9 @@ paths:
             schema:
               $ref: '#/components/schemas/DireccionCambios'
             example:
-              tipoDireccion: 0
-              calle: Av. Insurgentes
+              direccionId: 32
+              calle: Calle Juárez
+              numeroExterior: '8'
       responses:
         '200':
           description: Correcto.
@@ -292,13 +331,14 @@ paths:
                 id: 12
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
                 resultado:
+                  direccionId: 32
                   codigoCliente: CLI0001
-                  tipo: 0
-                  calle: Av. Insurgentes
-                  numeroExterior: null
+                  tipo: 1
+                  calle: Calle Juárez
+                  numeroExterior: '8'
                   numeroInterior: null
                   colonia: null
-                  codigoPostal: '06600'
+                  codigoPostal: '64000'
                   municipio: null
                   ciudad: null
                   estado: null
@@ -307,6 +347,7 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+      description: Con `direccionId` actualiza esa dirección y conserva los campos que no se mandan. Sin `direccionId` actualiza la dirección del `tipoDireccion` indicado (0 por omisión); si el cliente tiene varias direcciones de envío, `direccionId` es obligatorio.
   /api/empresas/{empresaId}/productos/crear:
     post:
       tags:
@@ -335,7 +376,7 @@ paths:
               example:
                 id: 15
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: &id003
+                resultado: &id002
                   codigo: SERV0001
                   nombre: Renta de servidor
                   descripcion: null
@@ -368,7 +409,7 @@ paths:
               example:
                 id: 15
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: *id003
+                resultado: *id002
         '422':
           $ref: '#/components/responses/Error'
   /api/productos/{id}/consultar:
@@ -386,7 +427,7 @@ paths:
               example:
                 id: 15
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: *id003
+                resultado: *id002
         '404':
           $ref: '#/components/responses/Error'
   /api/productos/{id}/actualizar:
@@ -462,7 +503,7 @@ paths:
               example:
                 id: 31
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: &id004
+                resultado: &id003
                   id: 65
                   concepto: '5'
                   serie: null
@@ -508,7 +549,7 @@ paths:
               example:
                 id: 31
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: *id004
+                resultado: *id003
         '422':
           $ref: '#/components/responses/Error'
   /api/documentos/{id}/consultar:
@@ -526,7 +567,7 @@ paths:
               example:
                 id: 31
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
-                resultado: *id004
+                resultado: *id003
         '404':
           $ref: '#/components/responses/Error'
   /api/documentos/{id}/timbrar:
@@ -553,7 +594,7 @@ paths:
                 ambiente: produccion
                 xml: <?xml version="1.0" encoding="utf-8"?><cfdi:Comprobante Version="4.0" …>…</cfdi:Comprobante>
                 resultado:
-                  documento: &id006
+                  documento: &id005
                     id: 65
                     concepto: '5'
                     serie: null
@@ -658,7 +699,7 @@ paths:
           description: Una tarea por factura.
           content:
             application/json:
-              example: &id005
+              example: &id004
                 estado: EnProceso
                 mensaje: Los documentos se procesan en segundo plano; consulte cada tarea o las pendientes.
                 tareas:
@@ -690,7 +731,7 @@ paths:
           description: Una tarea por factura.
           content:
             application/json:
-              example: *id005
+              example: *id004
         '422':
           $ref: '#/components/responses/Error'
   /api/tareas/{tareaId}/consultar:
@@ -719,7 +760,7 @@ paths:
                 iniciada: '2026-11-26T19:28:38.1017881Z'
                 terminada: '2026-11-26T19:28:41.717306Z'
                 resultado:
-                  documento: *id006
+                  documento: *id005
                   uuid: 6f1c2a0e-5e67-4be9-9e2b-d16ec80023db
                   aviso: null
                 error: null
@@ -927,7 +968,7 @@ components:
           - 0
           - 1
           default: 0
-          description: 0 fiscal, 1 envío
+          description: '0 fiscal: una por cliente, la de su constancia del SAT. 1 envío: se pueden agregar varias, cada una con su direccionId.'
         codigoPostal:
           type: string
         pais:
@@ -949,6 +990,10 @@ components:
     DireccionCambios:
       type: object
       properties:
+        direccionId:
+          type: integer
+          format: int64
+          description: Dirección que se actualiza, como sale en consultar o crear. Obligatorio si el cliente tiene varias direcciones de envío.
         tipoDireccion:
           type: integer
           enum:
@@ -1048,6 +1093,10 @@ components:
         referencia:
           type: string
           maxLength: 20
+        direccionEnvioId:
+          type: integer
+          format: int64
+          description: Opcional. Dirección de envío del cliente (direccionId) que se copia al documento como domicilio de envío.
         movimientos:
           type: array
           items:

@@ -344,6 +344,7 @@
                   "tareaId": "0e5acca27e5e456eb81ab602b03bd319",
                   "resultado": [
                     {
+                      "direccionId": 30,
                       "codigoCliente": "CLI0001",
                       "tipo": 0,
                       "calle": null,
@@ -351,6 +352,34 @@
                       "numeroInterior": null,
                       "colonia": null,
                       "codigoPostal": "06600",
+                      "municipio": null,
+                      "ciudad": null,
+                      "estado": null,
+                      "pais": "México"
+                    },
+                    {
+                      "direccionId": 31,
+                      "codigoCliente": "CLI0001",
+                      "tipo": 1,
+                      "calle": "Av. Reforma",
+                      "numeroExterior": "100",
+                      "numeroInterior": null,
+                      "colonia": null,
+                      "codigoPostal": "06600",
+                      "municipio": null,
+                      "ciudad": null,
+                      "estado": null,
+                      "pais": "México"
+                    },
+                    {
+                      "direccionId": 32,
+                      "codigoCliente": "CLI0001",
+                      "tipo": 1,
+                      "calle": "Calle Hidalgo",
+                      "numeroExterior": "15",
+                      "numeroInterior": null,
+                      "colonia": null,
+                      "codigoPostal": "64000",
                       "municipio": null,
                       "ciudad": null,
                       "estado": null,
@@ -364,7 +393,8 @@
           "404": {
             "$ref": "#/components/responses/Error"
           }
-        }
+        },
+        "description": "Regresa todas las direcciones del cliente, la fiscal y las de envío, cada una con su `direccionId`. Con `tipoDireccion` se filtra por tipo."
       }
     },
     "/api/clientes/{id}/direcciones/crear": {
@@ -404,6 +434,7 @@
                   "id": 12,
                   "tareaId": "0e5acca27e5e456eb81ab602b03bd319",
                   "resultado": {
+                    "direccionId": 31,
                     "codigoCliente": "CLI0001",
                     "tipo": 1,
                     "calle": "Av. Reforma",
@@ -426,7 +457,8 @@
           "422": {
             "$ref": "#/components/responses/Error"
           }
-        }
+        },
+        "description": "Con `tipoDireccion` 0 guarda el domicilio fiscal; un cliente tiene uno solo y, si ya existe, responde 409. Con `tipoDireccion` 1 agrega otra dirección de envío, aunque el cliente ya tenga otras, y regresa su `direccionId`."
       }
     },
     "/api/clientes/{id}/direcciones/actualizar": {
@@ -448,8 +480,9 @@
                 "$ref": "#/components/schemas/DireccionCambios"
               },
               "example": {
-                "tipoDireccion": 0,
-                "calle": "Av. Insurgentes"
+                "direccionId": 32,
+                "calle": "Calle Juárez",
+                "numeroExterior": "8"
               }
             }
           }
@@ -463,13 +496,14 @@
                   "id": 12,
                   "tareaId": "0e5acca27e5e456eb81ab602b03bd319",
                   "resultado": {
+                    "direccionId": 32,
                     "codigoCliente": "CLI0001",
-                    "tipo": 0,
-                    "calle": "Av. Insurgentes",
-                    "numeroExterior": null,
+                    "tipo": 1,
+                    "calle": "Calle Juárez",
+                    "numeroExterior": "8",
                     "numeroInterior": null,
                     "colonia": null,
-                    "codigoPostal": "06600",
+                    "codigoPostal": "64000",
                     "municipio": null,
                     "ciudad": null,
                     "estado": null,
@@ -485,7 +519,8 @@
           "422": {
             "$ref": "#/components/responses/Error"
           }
-        }
+        },
+        "description": "Con `direccionId` actualiza esa dirección y conserva los campos que no se mandan. Sin `direccionId` actualiza la dirección del `tipoDireccion` indicado (0 por omisión); si el cliente tiene varias direcciones de envío, `direccionId` es obligatorio."
       }
     },
     "/api/empresas/{empresaId}/productos/crear": {
@@ -1488,7 +1523,7 @@
               1
             ],
             "default": 0,
-            "description": "0 fiscal, 1 envío"
+            "description": "0 fiscal: una por cliente, la de su constancia del SAT. 1 envío: se pueden agregar varias, cada una con su direccionId."
           },
           "codigoPostal": {
             "type": "string"
@@ -1522,6 +1557,11 @@
       "DireccionCambios": {
         "type": "object",
         "properties": {
+          "direccionId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dirección que se actualiza, como sale en consultar o crear. Obligatorio si el cliente tiene varias direcciones de envío."
+          },
           "tipoDireccion": {
             "type": "integer",
             "enum": [
@@ -1664,6 +1704,11 @@
           "referencia": {
             "type": "string",
             "maxLength": 20
+          },
+          "direccionEnvioId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Opcional. Dirección de envío del cliente (direccionId) que se copia al documento como domicilio de envío."
           },
           "movimientos": {
             "type": "array",
