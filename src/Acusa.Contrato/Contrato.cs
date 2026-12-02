@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace Acusa.Contrato;
 
@@ -26,6 +26,9 @@ public static class Operaciones
     public const string ProductoActualizar = "producto.actualizar";
     public const string DireccionCrear = "direccion.crear";
     public const string DireccionLeer = "direccion.leer";
+    public const string DireccionesLeer = "direcciones.leer";
+    public const string DireccionAgregar = "direccion.agregar";
+    public const string DireccionActualizar = "direccion.actualizar";
     public const string DocumentoObtenerArchivo = "documento.obtener-archivo";
 
     /// <summary>Timbrado masivo: una orden con varios documentos.</summary>
@@ -56,6 +59,7 @@ public static class Operaciones
     public static readonly IReadOnlyList<string> ImplementadasPorElWorker =
     [
         ClienteCrear, ClienteLeer, ClienteActualizar, ProductoCrear, ProductoLeer, ProductoActualizar, DireccionCrear, DireccionLeer,
+        DireccionesLeer, DireccionAgregar, DireccionActualizar,
         DocumentoCrear, DocumentoLeer,
         DocumentoEmitir, DocumentoCancelar, DocumentoEmitirLote, DocumentoCancelarLote, DocumentoObtenerArchivo,
     ];

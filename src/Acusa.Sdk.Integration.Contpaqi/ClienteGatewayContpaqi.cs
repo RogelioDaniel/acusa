@@ -59,7 +59,178 @@ public sealed class ClienteGatewayContpaqi(SesionContpaqi sesion, OpcionesContpa
     private Direccion LeerDireccion(string codigo, int tipo) =>
         new(codigo, tipo, Opcional(LeerDir("CNOMBRECALLE")), Opcional(LeerDir("CNUMEROEXTERIOR")), Opcional(LeerDir("CNUMEROINTERIOR")),
             Opcional(LeerDir("CCOLONIA")), LeerDir("CCODIGOPOSTAL"), Opcional(LeerDir("CMUNICIPIO")), Opcional(LeerDir("CCIUDAD")),
-            Opcional(LeerDir("CESTADO")), Opcional(LeerDir("CPAIS")));
+            Opcional(LeerDir("CESTADO")), Opcional(LeerDir("CPAIS")), IdOpcional(DireccionesSdk.Entero(LeerDir("CIDDIRECCION"))));
+
+    public Task<IReadOnlyList<Direccion>?> ListarDireccionesAsync(string codigoCliente, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => ListarDirecciones(codigoCliente));
+
+    public Task<ResultadoDireccion> AgregarDireccionAsync(Direccion direccion, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => AgregarDireccion(direccion));
+
+    public Task<ResultadoDireccion> ActualizarDireccionAsync(Direccion direccion, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => ActualizarDireccion(direccion));
+
+    private IReadOnlyList<Direccion>? ListarDirecciones(string codigo)
+    {
+        var (idCliente, rechazo) = ClienteDeLaDireccion(codigo);
+        if (rechazo?.Tipo == TipoResultadoDireccion.ClienteNoEncontrado)
+        {
+            return null;
+        }
+
+        if (rechazo is not null)
+        {
+            throw new InvalidOperationException(rechazo.Mensaje);
+        }
+
+        return DireccionesSdk.DelCliente(traza, codigo, idCliente).Select(registro => registro.Datos).ToList();
+    }
+
+    /// <summary>
+    /// Da de alta otra dirección del cliente con <c>fInsertaDireccion</c>, aunque ya tenga una del mismo tipo, y la devuelve
+    /// con su CIDDIRECCION.
+    /// </summary>
+    private ResultadoDireccion AgregarDireccion(Direccion d)
+    {
+        var (idCliente, rechazo) = ClienteDeLaDireccion(d.CodigoCliente);
+        if (rechazo is not null)
+        {
+            return rechazo;
+        }
+
+        var alta = traza.Llamar("fInsertaDireccion()", SdkNative.fInsertaDireccion);
+        if (alta != 0)
+        {
+            return ErrorDireccion("fInsertaDireccion", alta);
+        }
+
+        var campos = new List<(string Campo, string Valor)>
+        {
+            ("CIDCATALOGO", idCliente.ToString(CultureInfo.InvariantCulture)),
+            ("CTIPOCATALOGO", DireccionesSdk.CatalogoClientes.ToString(CultureInfo.InvariantCulture)),
+            ("CTIPODIRECCION", d.Tipo.ToString(CultureInfo.InvariantCulture)),
+        };
+        campos.AddRange(DireccionesSdk.CamposConValor(d));
+        var error = EscribirDireccion(campos);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        var idNueva = DireccionesSdk.Entero(LeerDir("CIDDIRECCION"));
+        return DireccionGuardada(d.CodigoCliente, idCliente, idNueva, d.Tipo);
+    }
+
+    /// <summary>Edita la dirección indicada por su CIDDIRECCION, siempre que sea del cliente.</summary>
+    private ResultadoDireccion ActualizarDireccion(Direccion d)
+    {
+        var (idCliente, rechazo) = ClienteDeLaDireccion(d.CodigoCliente);
+        if (rechazo is not null)
+        {
+            return rechazo;
+        }
+
+        var idDireccion = d.IdDireccion.GetValueOrDefault();
+        var actual = DireccionesSdk.Posicionar(traza, d.CodigoCliente, idDireccion);
+        if (actual is null || actual.IdCatalogo != idCliente || actual.TipoCatalogo != DireccionesSdk.CatalogoClientes)
+        {
+            return new ResultadoDireccion(TipoResultadoDireccion.Invalido, Mensaje: $"La dirección {idDireccion} no es del cliente {d.CodigoCliente}.");
+        }
+
+        var edicion = traza.Llamar("fEditaDireccion()", SdkNative.fEditaDireccion);
+        if (edicion != 0)
+        {
+            return ErrorDireccion("fEditaDireccion", edicion);
+        }
+
+        var error = EscribirDireccion(DireccionesSdk.CamposConValor(d));
+        if (error is not null)
+        {
+            return error;
+        }
+
+        return DireccionGuardada(d.CodigoCliente, idCliente, idDireccion, actual.Datos.Tipo);
+    }
+
+    private ResultadoDireccion DireccionGuardada(string codigoCliente, int idCliente, int idDireccion, int tipo)
+    {
+        DireccionRegistrada? guardada = null;
+        if (idDireccion > 0)
+        {
+            guardada = DireccionesSdk.Posicionar(traza, codigoCliente, idDireccion);
+        }
+
+        if (guardada is null)
+        {
+            guardada = DireccionesSdk.DelCliente(traza, codigoCliente, idCliente)
+                .Where(registro => registro.Datos.Tipo == tipo)
+                .MaxBy(registro => registro.Datos.IdDireccion);
+        }
+
+        if (guardada is null)
+        {
+            return new ResultadoDireccion(TipoResultadoDireccion.ErrorSdk, Mensaje: "El SDK guardó sin error, pero la dirección no aparece al buscarla.");
+        }
+
+        return new ResultadoDireccion(TipoResultadoDireccion.Guardada, guardada.Datos);
+    }
+
+    private (int IdCliente, ResultadoDireccion? Rechazo) ClienteDeLaDireccion(string codigo)
+    {
+        var cliente = traza.Llamar($"fBuscaCteProv('{codigo}')", () => SdkNative.fBuscaCteProv(codigo));
+        if (cliente == SdkNative.NoEncontrado)
+        {
+            return (0, new ResultadoDireccion(TipoResultadoDireccion.ClienteNoEncontrado, Mensaje: $"No existe el cliente {codigo}."));
+        }
+
+        if (cliente != 0)
+        {
+            return (0, ErrorDireccion("fBuscaCteProv", cliente));
+        }
+
+        return (Entero(Leer("CIDCLIENTEPROVEEDOR")), null);
+    }
+
+    /// <summary>Asigna los campos de la dirección en edición y la guarda; si algo falla, cancela sin guardar.</summary>
+    private ResultadoDireccion? EscribirDireccion(IEnumerable<(string Campo, string Valor)> campos)
+    {
+        try
+        {
+            foreach (var (campo, valor) in campos)
+            {
+                var asignacion = traza.Llamar($"fSetDatoDireccion('{campo}','{valor}')", () => SdkNative.fSetDatoDireccion(campo, valor));
+                if (asignacion != 0)
+                {
+                    traza.Llamar("fCancelarModificacionDireccion()", SdkNative.fCancelarModificacionDireccion);
+                    return ErrorDireccion($"fSetDatoDireccion({campo})", asignacion);
+                }
+            }
+
+            var guardado = traza.Llamar("fGuardaDireccion()", SdkNative.fGuardaDireccion);
+            if (guardado != 0)
+            {
+                traza.Llamar("fCancelarModificacionDireccion()", SdkNative.fCancelarModificacionDireccion);
+                return ErrorDireccion("fGuardaDireccion", guardado);
+            }
+        }
+        catch
+        {
+            traza.Llamar("fCancelarModificacionDireccion()", SdkNative.fCancelarModificacionDireccion);
+            throw;
+        }
+
+        return null;
+    }
+
+    private static int? IdOpcional(int id)
+    {
+        if (id > 0)
+        {
+            return id;
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Crea o completa la dirección con <c>fInsertaDireccion</c> o <c>fEditaDireccion</c>, <c>fSetDatoDireccion</c> por campo

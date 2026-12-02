@@ -14,6 +14,7 @@ namespace Acusa.Sdk.Application.Simulado;
 public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProductoGateway productos) : IDocumentoGateway
 {
     private const decimal TasaIva = 0.16m;
+    private const int TipoDireccionEnvio = 1;
 
     private readonly ConcurrentDictionary<(string Concepto, string Serie, long Folio), Documento> _documentos = new();
     private readonly ConcurrentDictionary<(string Concepto, string Serie), long> _folios = new();
@@ -73,6 +74,17 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
             if (await productos.BuscarAsync(partida.ProductoCodigo, ct) is null)
             {
                 return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: $"No existe el producto {partida.ProductoCodigo}.");
+            }
+        }
+
+        if (documento.IdDireccionEnvio is { } idDireccionEnvio)
+        {
+            var direcciones = await clientes.ListarDireccionesAsync(documento.ClienteCodigo, ct) ?? [];
+            if (!direcciones.Any(direccion => direccion.IdDireccion == idDireccionEnvio && direccion.Tipo == TipoDireccionEnvio))
+            {
+                return new ResultadoCrearDocumento(
+                    TipoResultadoCrear.Invalido,
+                    Mensaje: $"La dirección de envío {idDireccionEnvio} no es del cliente {documento.ClienteCodigo}.");
             }
         }
 

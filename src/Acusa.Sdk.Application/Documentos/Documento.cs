@@ -1,4 +1,4 @@
-﻿using Acusa.Sdk.Application.Clientes;
+using Acusa.Sdk.Application.Clientes;
 
 namespace Acusa.Sdk.Application.Documentos;
 
@@ -61,7 +61,8 @@ public sealed record NuevoDocumento(
     IReadOnlyList<NuevaPartida> Partidas,
     DateOnly? Fecha = null,
     string? FormaPago = null,
-    string? UsoCfdi = null);
+    string? UsoCfdi = null,
+    int? IdDireccionEnvio = null);
 
 /// <summary>Resultado de <see cref="DocumentoService.CrearAsync"/>.</summary>
 public sealed record ResultadoCrearDocumento(

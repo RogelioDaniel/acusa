@@ -315,6 +315,18 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             return Invalido($"No existe el cliente {documento.ClienteCodigo}.", cliente);
         }
 
+        Direccion? direccionEnvio = null;
+        if (documento.IdDireccionEnvio is { } idDireccionEnvio)
+        {
+            direccionEnvio = DireccionEnvioDelCliente(documento.ClienteCodigo, idDireccionEnvio);
+            if (direccionEnvio is null)
+            {
+                return new ResultadoCrearDocumento(
+                    TipoResultadoCrear.Invalido,
+                    Mensaje: $"La dirección de envío {idDireccionEnvio} no es del cliente {documento.ClienteCodigo}.");
+            }
+        }
+
         foreach (var partida in documento.Partidas)
         {
             var p = traza.Llamar($"fBuscaProducto('{partida.ProductoCodigo}')", () => SdkNative.fBuscaProducto(partida.ProductoCodigo));
@@ -455,6 +467,15 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             {
                 return ErrorConDocumentoIncompleto(id, "fGuardaDocumento", e);
             }
+
+            if (direccionEnvio is not null)
+            {
+                var (funcion, codigo) = AsignarDireccionEnvio(id, direccionEnvio);
+                if (codigo != 0)
+                {
+                    return ErrorConDocumentoIncompleto(id, funcion, codigo);
+                }
+            }
         }
         catch
         {
@@ -476,6 +497,83 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
 
     private void Cancelar() =>
         traza.Llamar("fCancelarModificacionDocumento()", SdkNative.fCancelarModificacionDocumento);
+
+    /// <summary>La dirección de envío con ese CIDDIRECCION, solo si es del cliente; si no, <c>null</c>.</summary>
+    private Direccion? DireccionEnvioDelCliente(string codigoCliente, int idDireccion)
+    {
+        var idCliente = new StringBuilder(64);
+        var lectura = traza.Llamar(
+            "fLeeDatoCteProv('CIDCLIENTEPROVEEDOR')",
+            () => SdkNative.fLeeDatoCteProv("CIDCLIENTEPROVEEDOR", idCliente, idCliente.Capacity),
+            valor: () => idCliente.ToString().Trim());
+        if (lectura != 0)
+        {
+            return null;
+        }
+
+        var registro = DireccionesSdk.Posicionar(traza, codigoCliente, idDireccion);
+        if (registro is null
+            || registro.IdCatalogo != DireccionesSdk.Entero(idCliente.ToString().Trim())
+            || registro.TipoCatalogo != DireccionesSdk.CatalogoClientes
+            || registro.Datos.Tipo != DireccionesSdk.TipoEnvio)
+        {
+            return null;
+        }
+
+        return registro.Datos;
+    }
+
+    /// <summary>
+    /// Copia la dirección de envío elegida al documento (admDomicilios con CTIPOCATALOGO 3): edita la que Comercial le haya
+    /// puesto o, si no tiene, la da de alta. Un campo vacío que el SDK no acepte se deja como está.
+    /// </summary>
+    private (string Funcion, int Codigo) AsignarDireccionEnvio(int idDocumento, Direccion envio)
+    {
+        var busqueda = traza.Llamar(
+            $"fBuscaDireccionDocumento({idDocumento},{DireccionesSdk.TipoEnvio})",
+            () => SdkNative.fBuscaDireccionDocumento(idDocumento, (byte)DireccionesSdk.TipoEnvio));
+        var campos = new List<(string Campo, string Valor)>();
+        var funcion = "fEditaDireccion";
+        var apertura = busqueda;
+        if (busqueda == 0)
+        {
+            apertura = traza.Llamar("fEditaDireccion()", SdkNative.fEditaDireccion);
+        }
+
+        if (busqueda != 0)
+        {
+            funcion = "fInsertaDireccion";
+            apertura = traza.Llamar("fInsertaDireccion()", SdkNative.fInsertaDireccion);
+            campos.Add(("CIDCATALOGO", idDocumento.ToString(CultureInfo.InvariantCulture)));
+            campos.Add(("CTIPOCATALOGO", DireccionesSdk.CatalogoDocumentos.ToString(CultureInfo.InvariantCulture)));
+            campos.Add(("CTIPODIRECCION", DireccionesSdk.TipoEnvio.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (apertura != 0)
+        {
+            return (funcion, apertura);
+        }
+
+        campos.AddRange(DireccionesSdk.TodosLosCampos(envio));
+        foreach (var (campo, valor) in campos)
+        {
+            var asignacion = traza.Llamar($"fSetDatoDireccion('{campo}','{valor}')", () => SdkNative.fSetDatoDireccion(campo, valor));
+            if (asignacion != 0 && valor.Length > 0)
+            {
+                traza.Llamar("fCancelarModificacionDireccion()", SdkNative.fCancelarModificacionDireccion);
+                return ($"fSetDatoDireccion({campo})", asignacion);
+            }
+        }
+
+        var guardado = traza.Llamar("fGuardaDireccion()", SdkNative.fGuardaDireccion);
+        if (guardado != 0)
+        {
+            traza.Llamar("fCancelarModificacionDireccion()", SdkNative.fCancelarModificacionDireccion);
+            return ("fGuardaDireccion", guardado);
+        }
+
+        return (string.Empty, 0);
+    }
 
     private int MaximoMovimientosDelConcepto()
     {

@@ -1,4 +1,4 @@
-﻿using Acusa.Sdk.Application.Clientes;
+using Acusa.Sdk.Application.Clientes;
 using Acusa.Sdk.Application.Sesion;
 
 namespace Acusa.Sdk.Application.Documentos;
@@ -184,7 +184,8 @@ public sealed class DocumentoService(
                 .ToList(),
             solicitud.Fecha,
             string.IsNullOrWhiteSpace(solicitud.FormaPago) ? null : solicitud.FormaPago.Trim(),
-            string.IsNullOrWhiteSpace(solicitud.UsoCfdi) ? null : solicitud.UsoCfdi.Trim().ToUpperInvariant());
+            string.IsNullOrWhiteSpace(solicitud.UsoCfdi) ? null : solicitud.UsoCfdi.Trim().ToUpperInvariant(),
+            solicitud.IdDireccionEnvio);
 
         var motivo = politica.Validar(documento);
         if (motivo is not null)

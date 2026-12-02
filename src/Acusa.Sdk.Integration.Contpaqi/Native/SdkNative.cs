@@ -49,6 +49,9 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSetDatoDireccion(string campo, string valor);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaDireccion();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelarModificacionDireccion();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosPrimerDireccion();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteDireccion();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaDireccionDocumento(int idDocumento, byte tipoDireccion);
 
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaConceptoDocto(string codigo);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoConceptoDocto(string campo, StringBuilder valor, int longitud);

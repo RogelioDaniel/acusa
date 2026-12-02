@@ -1,4 +1,4 @@
-﻿namespace Acusa.Sdk.Application.Clientes;
+namespace Acusa.Sdk.Application.Clientes;
 
 /// <summary>Acceso a clientes. La implementación real vive en la capa de integración con CONTPAQi.</summary>
 public interface IClienteGateway
@@ -23,4 +23,13 @@ public interface IClienteGateway
     /// El servicio ya validó los datos.
     /// </summary>
     Task<ResultadoDireccion> GuardarDireccionAsync(Direccion direccion, CancellationToken ct);
+
+    /// <summary>Todas las direcciones del cliente, fiscal y de envío, cada una con su id. Devuelve <c>null</c> si el cliente no existe.</summary>
+    Task<IReadOnlyList<Direccion>?> ListarDireccionesAsync(string codigoCliente, CancellationToken ct);
+
+    /// <summary>Agrega una dirección nueva aunque el cliente ya tenga otras del mismo tipo. El servicio ya validó los datos.</summary>
+    Task<ResultadoDireccion> AgregarDireccionAsync(Direccion direccion, CancellationToken ct);
+
+    /// <summary>Cambia los campos con valor de la dirección indicada por <see cref="Direccion.IdDireccion"/>. El servicio ya validó los datos.</summary>
+    Task<ResultadoDireccion> ActualizarDireccionAsync(Direccion direccion, CancellationToken ct);
 }

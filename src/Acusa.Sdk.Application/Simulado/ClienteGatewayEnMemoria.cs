@@ -12,35 +12,109 @@ public sealed class ClienteGatewayEnMemoria(int listaPrecios = 1) : IClienteGate
     public Task<Cliente?> BuscarAsync(string codigo, CancellationToken ct) =>
         Task.FromResult(_clientes.TryGetValue(codigo, out var c) ? c : null);
 
-    private readonly ConcurrentDictionary<(string Codigo, int Tipo), Direccion> _direcciones = new();
+    private readonly ConcurrentDictionary<int, Direccion> _direcciones = new();
+    private readonly object _candadoDirecciones = new();
+    private int _ultimaDireccion;
 
     public Task<Direccion?> BuscarDireccionAsync(string codigoCliente, int tipo, CancellationToken ct) =>
-        Task.FromResult(_direcciones.TryGetValue((codigoCliente, tipo), out var d) ? d : null);
+        Task.FromResult(DireccionesDelCliente(codigoCliente).FirstOrDefault(direccion => direccion.Tipo == tipo));
 
     public Task<ResultadoDireccion> GuardarDireccionAsync(Direccion direccion, CancellationToken ct)
     {
         if (!_clientes.ContainsKey(direccion.CodigoCliente))
         {
-            return Task.FromResult(new ResultadoDireccion(TipoResultadoDireccion.ClienteNoEncontrado, Mensaje: $"No existe el cliente {direccion.CodigoCliente}."));
+            return Task.FromResult(ClienteInexistente(direccion.CodigoCliente));
         }
 
-        var guardada = _direcciones.AddOrUpdate(
-            (direccion.CodigoCliente, direccion.Tipo),
-            direccion,
-            (_, actual) => actual with
+        lock (_candadoDirecciones)
+        {
+            var actual = DireccionesDelCliente(direccion.CodigoCliente).FirstOrDefault(existente => existente.Tipo == direccion.Tipo);
+            if (actual is null)
             {
-                Calle = direccion.Calle ?? actual.Calle,
-                NumeroExterior = direccion.NumeroExterior ?? actual.NumeroExterior,
-                NumeroInterior = direccion.NumeroInterior ?? actual.NumeroInterior,
-                Colonia = direccion.Colonia ?? actual.Colonia,
-                CodigoPostal = direccion.CodigoPostal,
-                Municipio = direccion.Municipio ?? actual.Municipio,
-                Ciudad = direccion.Ciudad ?? actual.Ciudad,
-                Estado = direccion.Estado ?? actual.Estado,
-                Pais = direccion.Pais ?? actual.Pais,
-            });
-        return Task.FromResult(new ResultadoDireccion(TipoResultadoDireccion.Guardada, guardada));
+                return Task.FromResult(Agregar(direccion));
+            }
+
+            return Task.FromResult(Reemplazar(Combinar(actual, direccion)));
+        }
     }
+
+    public Task<IReadOnlyList<Direccion>?> ListarDireccionesAsync(string codigoCliente, CancellationToken ct)
+    {
+        if (!_clientes.ContainsKey(codigoCliente))
+        {
+            return Task.FromResult<IReadOnlyList<Direccion>?>(null);
+        }
+
+        return Task.FromResult<IReadOnlyList<Direccion>?>(DireccionesDelCliente(codigoCliente));
+    }
+
+    public Task<ResultadoDireccion> AgregarDireccionAsync(Direccion direccion, CancellationToken ct)
+    {
+        if (!_clientes.ContainsKey(direccion.CodigoCliente))
+        {
+            return Task.FromResult(ClienteInexistente(direccion.CodigoCliente));
+        }
+
+        lock (_candadoDirecciones)
+        {
+            return Task.FromResult(Agregar(direccion));
+        }
+    }
+
+    public Task<ResultadoDireccion> ActualizarDireccionAsync(Direccion direccion, CancellationToken ct)
+    {
+        if (!_clientes.ContainsKey(direccion.CodigoCliente))
+        {
+            return Task.FromResult(ClienteInexistente(direccion.CodigoCliente));
+        }
+
+        lock (_candadoDirecciones)
+        {
+            if (direccion.IdDireccion is not { } idDireccion
+                || !_direcciones.TryGetValue(idDireccion, out var actual)
+                || actual.CodigoCliente != direccion.CodigoCliente)
+            {
+                return Task.FromResult(new ResultadoDireccion(
+                    TipoResultadoDireccion.Invalido,
+                    Mensaje: $"La dirección {direccion.IdDireccion} no es del cliente {direccion.CodigoCliente}."));
+            }
+
+            return Task.FromResult(Reemplazar(Combinar(actual, direccion)));
+        }
+    }
+
+    private List<Direccion> DireccionesDelCliente(string codigoCliente) =>
+        _direcciones.Values.Where(direccion => direccion.CodigoCliente == codigoCliente).OrderBy(direccion => direccion.IdDireccion).ToList();
+
+    private ResultadoDireccion Agregar(Direccion direccion)
+    {
+        _ultimaDireccion++;
+        var nueva = direccion with { IdDireccion = _ultimaDireccion };
+        _direcciones[_ultimaDireccion] = nueva;
+        return new ResultadoDireccion(TipoResultadoDireccion.Guardada, nueva);
+    }
+
+    private ResultadoDireccion Reemplazar(Direccion direccion)
+    {
+        _direcciones[direccion.IdDireccion!.Value] = direccion;
+        return new ResultadoDireccion(TipoResultadoDireccion.Guardada, direccion);
+    }
+
+    private static Direccion Combinar(Direccion actual, Direccion cambios) => actual with
+    {
+        Calle = cambios.Calle ?? actual.Calle,
+        NumeroExterior = cambios.NumeroExterior ?? actual.NumeroExterior,
+        NumeroInterior = cambios.NumeroInterior ?? actual.NumeroInterior,
+        Colonia = cambios.Colonia ?? actual.Colonia,
+        CodigoPostal = cambios.CodigoPostal,
+        Municipio = cambios.Municipio ?? actual.Municipio,
+        Ciudad = cambios.Ciudad ?? actual.Ciudad,
+        Estado = cambios.Estado ?? actual.Estado,
+        Pais = cambios.Pais ?? actual.Pais,
+    };
+
+    private static ResultadoDireccion ClienteInexistente(string codigoCliente) =>
+        new(TipoResultadoDireccion.ClienteNoEncontrado, Mensaje: $"No existe el cliente {codigoCliente}.");
 
     public Task<ResultadoActualizar> ActualizarAsync(string codigo, CambiosCliente cambios, CancellationToken ct)
     {

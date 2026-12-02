@@ -87,4 +87,76 @@ public class ClienteServiceTests
 
         Assert.Equal(TipoResultadoCrear.Invalido, r.Tipo);
     }
+
+    private static Direccion Envio(string calle) =>
+        new("PRUEBADIR1", 1, calle, null, null, null, "64000", null, null, null, "México");
+
+    private static async Task<ClienteService> ConClienteAsync()
+    {
+        var servicio = Crear();
+        await servicio.CrearAsync(new NuevoCliente("PRUEBADIR1", "CLIENTE CON VARIAS DIRECCIONES"), default);
+        await servicio.GuardarDireccionAsync(new Direccion("PRUEBADIR1", 0, null, null, null, null, "06600", null, null, null, "México"), default);
+        return servicio;
+    }
+
+    [Fact]
+    public async Task AgregarDireccion_DosDeEnvio_ListarDevuelveLasTresConId()
+    {
+        var servicio = await ConClienteAsync();
+
+        var primera = await servicio.AgregarDireccionAsync(Envio("Av. Constitución 200"), default);
+        var segunda = await servicio.AgregarDireccionAsync(Envio("Calle Hidalgo 15"), default);
+        var direcciones = await servicio.ListarDireccionesAsync("PRUEBADIR1", default);
+
+        Assert.Equal(TipoResultadoDireccion.Guardada, segunda.Tipo);
+        Assert.NotEqual(primera.Direccion!.IdDireccion, segunda.Direccion!.IdDireccion);
+        Assert.Equal(3, direcciones!.Count);
+        Assert.All(direcciones, direccion => Assert.NotNull(direccion.IdDireccion));
+    }
+
+    [Fact]
+    public async Task AgregarDireccion_Fiscal_SeRechaza()
+    {
+        var servicio = await ConClienteAsync();
+
+        var r = await servicio.AgregarDireccionAsync(Envio("Calle Hidalgo 15") with { Tipo = 0 }, default);
+
+        Assert.Equal(TipoResultadoDireccion.Invalido, r.Tipo);
+        Assert.Contains("fiscal es uno por cliente", r.Mensaje);
+    }
+
+    [Fact]
+    public async Task ActualizarDireccion_PorId_SoloCambiaEsaDireccion()
+    {
+        var servicio = await ConClienteAsync();
+        var primera = await servicio.AgregarDireccionAsync(Envio("Av. Constitución 200"), default);
+        var segunda = await servicio.AgregarDireccionAsync(Envio("Calle Hidalgo 15"), default);
+
+        var r = await servicio.ActualizarDireccionAsync(Envio("Calle Juárez 8") with { IdDireccion = segunda.Direccion!.IdDireccion }, default);
+        var direcciones = await servicio.ListarDireccionesAsync("PRUEBADIR1", default);
+
+        Assert.Equal(TipoResultadoDireccion.Guardada, r.Tipo);
+        Assert.Equal("Av. Constitución 200", direcciones!.Single(direccion => direccion.IdDireccion == primera.Direccion!.IdDireccion).Calle);
+        Assert.Equal("Calle Juárez 8", direcciones.Single(direccion => direccion.IdDireccion == segunda.Direccion.IdDireccion).Calle);
+    }
+
+    [Fact]
+    public async Task ActualizarDireccion_SinId_SeRechaza()
+    {
+        var servicio = await ConClienteAsync();
+
+        var r = await servicio.ActualizarDireccionAsync(Envio("Calle Juárez 8"), default);
+
+        Assert.Equal(TipoResultadoDireccion.Invalido, r.Tipo);
+    }
+
+    [Fact]
+    public async Task ListarDirecciones_ClienteInexistente_DevuelveNulo()
+    {
+        var servicio = Crear();
+
+        var direcciones = await servicio.ListarDireccionesAsync("NOEXISTE", default);
+
+        Assert.Null(direcciones);
+    }
 }

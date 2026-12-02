@@ -37,6 +37,9 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
                 Operaciones.ProductoActualizar => await ActualizarProductoAsync(tarea.Payload, ct),
                 Operaciones.DireccionCrear => await GuardarDireccionAsync(tarea.Payload, ct),
                 Operaciones.DireccionLeer => await LeerDireccionAsync(tarea.Payload, ct),
+                Operaciones.DireccionesLeer => await ListarDireccionesAsync(tarea.Payload, ct),
+                Operaciones.DireccionAgregar => await AgregarDireccionAsync(tarea.Payload, ct),
+                Operaciones.DireccionActualizar => await ActualizarDireccionAsync(tarea.Payload, ct),
                 Operaciones.DocumentoObtenerArchivo => await ObtenerArchivoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoEmitirLote => await LoteAsync(tarea.Payload, emitir: true, ct),
                 Operaciones.DocumentoCancelarLote => await LoteAsync(tarea.Payload, emitir: false, ct),
@@ -126,9 +129,15 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
             fecha = f;
         }
 
+        int? idDireccionEnvio = null;
+        if (NumeroOpcional(p, "idDireccionEnvio") is { } numeroDireccion)
+        {
+            idDireccionEnvio = (int)numeroDireccion;
+        }
+
         var nuevo = new NuevoDocumento(
             Texto(p, "concepto"), TextoOpcional(p, "serie"), Texto(p, "clienteCodigo"), Texto(p, "referencia"), partidas,
-            fecha, TextoOpcional(p, "formaPago"), TextoOpcional(p, "usoCfdi"));
+            fecha, TextoOpcional(p, "formaPago"), TextoOpcional(p, "usoCfdi"), idDireccionEnvio);
         var r = await documentos.CrearAsync(nuevo, ct);
         return r.Tipo == TipoResultadoCrear.Creado ? Ok(r.Documento) : Falla(r.Mensaje, r.CodigoSdk);
     }
@@ -186,6 +195,55 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
             Texto(p, "codigoPostal"), TextoOpcional(p, "municipio"), TextoOpcional(p, "ciudad"), TextoOpcional(p, "estado"), TextoOpcional(p, "pais"));
         var r = await clientes.GuardarDireccionAsync(d, ct);
         return r.Tipo == TipoResultadoDireccion.Guardada ? Ok(r.Direccion) : Falla(r.Mensaje, r.CodigoSdk);
+    }
+
+    private async Task<ResultadoTarea> ListarDireccionesAsync(JsonElement p, CancellationToken ct)
+    {
+        var codigo = TextoOpcional(p, "codigoCliente") ?? Texto(p, "codigo");
+        var direcciones = await clientes.ListarDireccionesAsync(codigo, ct);
+        if (direcciones is null)
+        {
+            return Falla($"No existe el cliente {codigo}.");
+        }
+
+        return Ok(direcciones);
+    }
+
+    private async Task<ResultadoTarea> AgregarDireccionAsync(JsonElement p, CancellationToken ct)
+    {
+        var r = await clientes.AgregarDireccionAsync(DireccionDe(p), ct);
+        return ResultadoDeDireccion(r);
+    }
+
+    private async Task<ResultadoTarea> ActualizarDireccionAsync(JsonElement p, CancellationToken ct)
+    {
+        var r = await clientes.ActualizarDireccionAsync(DireccionDe(p), ct);
+        return ResultadoDeDireccion(r);
+    }
+
+    private static Direccion DireccionDe(JsonElement p)
+    {
+        int? idDireccion = null;
+        if (NumeroOpcional(p, "idDireccion") is { } numero)
+        {
+            idDireccion = (int)numero;
+        }
+
+        return new Direccion(
+            TextoOpcional(p, "codigoCliente") ?? Texto(p, "codigo"), TipoDireccion(p),
+            TextoOpcional(p, "calle"), TextoOpcional(p, "numeroExterior"), TextoOpcional(p, "numeroInterior"), TextoOpcional(p, "colonia"),
+            Texto(p, "codigoPostal"), TextoOpcional(p, "municipio"), TextoOpcional(p, "ciudad"), TextoOpcional(p, "estado"), TextoOpcional(p, "pais"),
+            idDireccion);
+    }
+
+    private static ResultadoTarea ResultadoDeDireccion(ResultadoDireccion r)
+    {
+        if (r.Tipo == TipoResultadoDireccion.Guardada)
+        {
+            return Ok(r.Direccion);
+        }
+
+        return Falla(r.Mensaje, r.CodigoSdk);
     }
 
     private async Task<ResultadoTarea> LeerDireccionAsync(JsonElement p, CancellationToken ct)

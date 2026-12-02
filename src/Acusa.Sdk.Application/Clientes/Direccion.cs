@@ -6,6 +6,7 @@ namespace Acusa.Sdk.Application.Clientes;
 /// <param name="CodigoCliente">Código del cliente dueño de la dirección.</param>
 /// <param name="Tipo">CTIPODIRECCION: 0 fiscal, 1 envío.</param>
 /// <param name="CodigoPostal">CCODIGOPOSTAL, 5 dígitos.</param>
+/// <param name="IdDireccion">CIDDIRECCION en CONTPAQi; distingue las direcciones de envío de un mismo cliente.</param>
 public sealed record Direccion(
     string CodigoCliente,
     int Tipo,
@@ -17,7 +18,8 @@ public sealed record Direccion(
     string? Municipio,
     string? Ciudad,
     string? Estado,
-    string? Pais);
+    string? Pais,
+    int? IdDireccion = null);
 
 public enum TipoResultadoDireccion
 {
