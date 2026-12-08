@@ -519,6 +519,7 @@ paths:
           $ref: '#/components/responses/EnCurso'
         '422':
           $ref: '#/components/responses/Error'
+      description: 'Con una moneda distinta de pesos se envían `idMoneda`, `tipoCambio` y el `precio` de cada movimiento. Para sustituir un CFDI: se crea la factura nueva con `relacion` tipo 04 y el UUID anterior, se timbra, y se cancela la anterior con motivo 01 y el UUID de la nueva.'
   /api/empresas/{empresaId}/documentos/buscar:
     get:
       tags:
@@ -550,6 +551,116 @@ paths:
                 id: 31
                 tareaId: 0e5acca27e5e456eb81ab602b03bd319
                 resultado: *id003
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/empresas/{empresaId}/pagos/crear:
+    post:
+      tags:
+      - Documentos
+      summary: Registrar pago
+      description: Registra el pago de una o varias facturas timbradas y baja su saldo. Al timbrarlo se genera el complemento de pago (REP). El `id` que regresa se usa en timbrar, consultar, cancelar y descargar de `/api/documentos`.
+      parameters:
+      - $ref: '#/components/parameters/empresa'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PagoNuevo'
+            example:
+              clienteId: 12
+              fecha: '2026-12-02'
+              formaPago: '03'
+              referencia: PAGO-0001
+              facturas:
+              - documentoId: 31
+                importe: 2000
+      responses:
+        '201':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 32
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  id: 66
+                  concepto: '10'
+                  serie: null
+                  folio: 1
+                  fecha: 12/02/2026 00:00:00:000
+                  clienteCodigo: CLI0001
+                  referencia: PAGO-0001
+                  neto: 2000
+                  total: 2000
+                  cancelado: false
+                  uuid: null
+                  idMoneda: 1
+                  tipoCambio: 1
+                  metodoPago: null
+                  pendiente: 0
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/empresas/{empresaId}/notas-credito/crear:
+    post:
+      tags:
+      - Documentos
+      summary: Crear nota de crédito
+      description: Crea la nota de crédito, baja el saldo de las facturas y la relaciona con sus UUID. El `id` que regresa se usa en timbrar, consultar, cancelar y descargar de `/api/documentos`.
+      parameters:
+      - $ref: '#/components/parameters/empresa'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotaCreditoNueva'
+            example:
+              concepto: '8'
+              clienteId: 12
+              fecha: '2026-12-02'
+              formaPago: '03'
+              usoCfdi: G02
+              referencia: NC-0001
+              facturas:
+              - documentoId: 31
+                importe: 500
+      responses:
+        '201':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 32
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  id: 66
+                  concepto: '8'
+                  serie: null
+                  folio: 1
+                  fecha: 12/02/2026 00:00:00:000
+                  clienteCodigo: CLI0001
+                  referencia: NC-0001
+                  neto: 500
+                  total: 500
+                  cancelado: false
+                  uuid: null
+                  idMoneda: 1
+                  tipoCambio: 1
+                  metodoPago: null
+                  pendiente: 0
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '409':
+          $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
   /api/documentos/{id}/consultar:
@@ -1097,6 +1208,21 @@ components:
           type: integer
           format: int64
           description: Opcional. Dirección de envío del cliente (direccionId) que se copia al documento como domicilio de envío.
+        idMoneda:
+          type: integer
+          default: 1
+          description: Número de la moneda en CONTPAQi Comercial. 1 son pesos.
+        tipoCambio:
+          type: number
+          description: Obligatorio si idMoneda no es 1.
+        metodoPago:
+          type: string
+          enum:
+          - PUE
+          - PPD
+          description: PPD lleva formaPago 99; PUE lleva una forma de pago distinta de 99.
+        relacion:
+          $ref: '#/components/schemas/RelacionCfdi'
         movimientos:
           type: array
           items:
@@ -1173,5 +1299,133 @@ components:
           - '04'
         uuidSustituto:
           type: string
+    RelacionCfdi:
+      type: object
+      required:
+      - tipo
+      - uuids
+      properties:
+        tipo:
+          type: string
+          enum:
+          - '01'
+          - '02'
+          - '03'
+          - '04'
+          - '05'
+          - '06'
+          - '07'
+          description: Clave del SAT. 04 sustituye un CFDI anterior.
+        uuids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            format: uuid
+    FacturaAbonada:
+      type: object
+      required:
+      - documentoId
+      - importe
+      properties:
+        documentoId:
+          type: integer
+          format: int64
+          description: Id de la factura timbrada.
+        importe:
+          type: number
+          description: Cuánto se abona a esa factura; no puede pasar de su saldo.
+    PagoNuevo:
+      type: object
+      required:
+      - fecha
+      - formaPago
+      - facturas
+      properties:
+        concepto:
+          type: string
+          default: '10'
+          description: Concepto de pago del cliente en CONTPAQi Comercial.
+        serie:
+          type: string
+        clienteId:
+          type: integer
+          format: int64
+        clienteCodigo:
+          type: string
+        fecha:
+          type: string
+          format: date
+        formaPago:
+          type: string
+        importe:
+          type: number
+          description: Opcional. Si falta, es la suma de las facturas.
+        referencia:
+          type: string
+          maxLength: 20
+        idMoneda:
+          type: integer
+          default: 1
+          description: Número de la moneda en CONTPAQi Comercial. 1 son pesos.
+        tipoCambio:
+          type: number
+          description: Obligatorio si idMoneda no es 1.
+        facturas:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FacturaAbonada'
+    NotaCreditoNueva:
+      type: object
+      required:
+      - concepto
+      - fecha
+      - formaPago
+      - facturas
+      properties:
+        concepto:
+          type: string
+          description: Concepto de nota de crédito en CONTPAQi Comercial.
+        serie:
+          type: string
+        clienteId:
+          type: integer
+          format: int64
+        clienteCodigo:
+          type: string
+        fecha:
+          type: string
+          format: date
+        formaPago:
+          type: string
+        importe:
+          type: number
+          description: Opcional. Si falta, es la suma de las facturas.
+        referencia:
+          type: string
+          maxLength: 20
+        idMoneda:
+          type: integer
+          default: 1
+          description: Número de la moneda en CONTPAQi Comercial. 1 son pesos.
+        tipoCambio:
+          type: number
+          description: Obligatorio si idMoneda no es 1.
+        facturas:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FacturaAbonada'
+        tipoRelacion:
+          type: string
+          default: '01'
+          description: 01 nota de crédito, 03 devolución.
+        usoCfdi:
+          type: string
+          description: Opcional. Si se envía, se actualiza el uso de CFDI del cliente antes de crear la nota.
 security:
 - bearerAuth: []

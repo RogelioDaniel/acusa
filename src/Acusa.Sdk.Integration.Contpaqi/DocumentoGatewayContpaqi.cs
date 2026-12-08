@@ -14,7 +14,7 @@ namespace Acusa.Sdk.Integration.Contpaqi;
 /// Timbrar y cancelar: <c>fEmitirDocumento</c>, <c>fCancelaDocumentoConMotivo</c> y <c>fCancelaDocumento</c>.
 /// Probado con un PAC y certificado de pruebas.
 /// </summary>
-public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk traza, OpcionesContpaqi? opciones = null) : IDocumentoGateway
+public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk traza, OpcionesContpaqi? opciones = null) : IDocumentoGateway
 {
     private const long LimiteContenido = 3 * 1024 * 1024;
     private const int Sistema = 6;
@@ -357,8 +357,8 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             aFecha = (documento.Fecha?.ToDateTime(TimeOnly.MinValue) ?? DateTime.Now).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture),
             aCodigoCteProv = documento.ClienteCodigo,
             aFolio = 0,
-            aNumMoneda = 1,
-            aTipoCambio = 1,
+            aNumMoneda = documento.IdMoneda,
+            aTipoCambio = (double)documento.TipoCambio,
             aSistemaOrigen = Sistema,
         };
 
@@ -388,6 +388,16 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                 if (e != 0)
                 {
                     return ErrorConDocumentoIncompleto(id, $"fSetDatoDocumento({CampoFormaPago})", e);
+                }
+            }
+
+            if (documento.MetodoPago is { } metodoPago)
+            {
+                var parcialidades = ParcialidadesDe(metodoPago);
+                e = traza.Llamar($"fSetDatoDocumento('{CampoParcialidades}','{parcialidades}')", () => SdkNative.fSetDatoDocumento(CampoParcialidades, parcialidades));
+                if (e != 0)
+                {
+                    return ErrorConDocumentoIncompleto(id, $"fSetDatoDocumento({CampoParcialidades})", e);
                 }
             }
 
@@ -476,6 +486,15 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                     return ErrorConDocumentoIncompleto(id, funcion, codigo);
                 }
             }
+
+            if (documento.Relacion is { } relacion)
+            {
+                var problema = Relacionar(id, relacion);
+                if (problema is not null)
+                {
+                    return RechazoConDocumentoIncompleto(id, problema);
+                }
+            }
         }
         catch
         {
@@ -492,7 +511,14 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
                 CodigoSdk: r);
         }
 
-        return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, Leer());
+        var guardado = Leer();
+        var diferencia = DiferenciaConLoPedido(documento, guardado);
+        if (diferencia is not null)
+        {
+            return RechazoConDocumentoIncompleto(id, new ProblemaSdk(diferencia));
+        }
+
+        return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, guardado);
     }
 
     private void Cancelar() =>
@@ -656,6 +682,15 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
         var total = Decimal(Campo("CTOTAL"));
         var cancelado = Entero(Campo("CCANCELADO")) != 0;
         var idCliente = Entero(Campo("CIDCLIENTEPROVEEDOR"));
+        var idMoneda = Entero(Campo("CIDMONEDA"));
+        var tipoCambio = Decimal(Campo("CTIPOCAMBIO"));
+        var metodoPago = MetodoDe(Campo(CampoParcialidades));
+        var textoPendiente = Campo("CPENDIENTE");
+        decimal? pendiente = null;
+        if (textoPendiente.Length > 0)
+        {
+            pendiente = Decimal(textoPendiente);
+        }
 
         // fLeeDatoDocumento no tiene CUUIDCFDI ni CCODIGOCLIENTE (error 73): el UUID sale de fDocumentoUUID,
         // y el código del cliente de su id.
@@ -672,7 +707,11 @@ public sealed class DocumentoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk tra
             Neto: neto,
             Total: total,
             Cancelado: cancelado,
-            Uuid: string.IsNullOrWhiteSpace(uuid) ? null : uuid);
+            Uuid: string.IsNullOrWhiteSpace(uuid) ? null : uuid,
+            IdMoneda: idMoneda,
+            TipoCambio: tipoCambio,
+            MetodoPago: metodoPago,
+            Pendiente: pendiente);
     }
 
     /// <summary>UUID del CFDI con <c>fDocumentoUUID</c>; vacío si el documento no está timbrado.</summary>

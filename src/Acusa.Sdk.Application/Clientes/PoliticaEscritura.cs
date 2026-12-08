@@ -321,6 +321,131 @@ public sealed partial record PoliticaEscritura(
             return "La fecha del documento debe estar a menos de 400 días de hoy.";
         }
 
+        if (documento.MetodoPago is { } metodo && metodo is not (Documentos.MetodosPago.UnaExhibicion or Documentos.MetodosPago.Parcialidades))
+        {
+            return "El método de pago es PUE o PPD.";
+        }
+
+        return ValidarMoneda(documento.IdMoneda, documento.TipoCambio) ?? ValidarRelacion(documento.Relacion);
+    }
+
+    public string? Validar(Documentos.NuevoAbono abono)
+    {
+        if (!Permitida)
+        {
+            return "La escritura está deshabilitada. Se activa con Contpaqi:PermitirEscritura.";
+        }
+
+        if (!PermitidaDocumentos)
+        {
+            return "Los documentos están deshabilitados. Se activan con Contpaqi:PermitirDocumentos.";
+        }
+
+        if (abono.Concepto.Length is 0 or > LongitudMaximaConcepto)
+        {
+            return $"El concepto es obligatorio (código del concepto de abono, hasta {LongitudMaximaConcepto} caracteres).";
+        }
+
+        if ((abono.Serie ?? string.Empty).Length > LongitudMaximaSerie)
+        {
+            return $"La serie admite hasta {LongitudMaximaSerie} caracteres.";
+        }
+
+        var motivoCliente = ValidarCodigo(abono.ClienteCodigo, "código de cliente");
+        if (motivoCliente is not null)
+        {
+            return motivoCliente;
+        }
+
+        if (abono.Referencia.Length > LongitudMaximaReferencia)
+        {
+            return $"La referencia admite hasta {LongitudMaximaReferencia} caracteres.";
+        }
+
+        if (abono.Importe <= 0)
+        {
+            return "El importe del abono debe ser mayor que cero.";
+        }
+
+        if (abono.Facturas.Count is 0 or > MaximoFacturasPorAbono)
+        {
+            return $"El abono necesita entre 1 y {MaximoFacturasPorAbono} facturas.";
+        }
+
+        if (abono.Facturas.Any(factura => factura.Importe <= 0))
+        {
+            return "El importe de cada factura debe ser mayor que cero.";
+        }
+
+        if (abono.Facturas.Sum(factura => factura.Importe) > abono.Importe)
+        {
+            return "La suma de los importes de las facturas no puede ser mayor que el importe del abono.";
+        }
+
+        if (abono.FormaPago is { } forma && (forma.Length != 2 || !forma.All(char.IsAsciiDigit)))
+        {
+            return "La forma de pago es la clave SAT de dos dígitos, por ejemplo 01 o 03.";
+        }
+
+        if (abono.TipoRelacion is { } tipoRelacion && !Documentos.TiposRelacion.Valido(tipoRelacion))
+        {
+            return TipoRelacionInvalido;
+        }
+
+        return ValidarMoneda(abono.IdMoneda, abono.TipoCambio);
+    }
+
+    public const int MaximoFacturasPorAbono = 50;
+
+    private const int MaximoUuidsPorRelacion = 50;
+
+    private const int MonedaPesos = 1;
+
+    private const string TipoRelacionInvalido = "El tipo de relación es una clave del SAT de 01 a 07.";
+
+    private static string? ValidarMoneda(int idMoneda, decimal tipoCambio)
+    {
+        if (idMoneda <= 0)
+        {
+            return "El id de la moneda debe ser mayor que cero.";
+        }
+
+        if (tipoCambio <= 0)
+        {
+            return "El tipo de cambio debe ser mayor que cero.";
+        }
+
+        if (idMoneda == MonedaPesos && tipoCambio != 1m)
+        {
+            return "El tipo de cambio de los pesos (idMoneda 1) es 1.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidarRelacion(Documentos.RelacionCfdi? relacion)
+    {
+        if (relacion is null)
+        {
+            return null;
+        }
+
+        if (!Documentos.TiposRelacion.Valido(relacion.Tipo))
+        {
+            return TipoRelacionInvalido;
+        }
+
+        if (relacion.Uuids.Count is 0 or > MaximoUuidsPorRelacion)
+        {
+            return $"La relación necesita entre 1 y {MaximoUuidsPorRelacion} UUID.";
+        }
+
+        var invalido = relacion.Uuids.FirstOrDefault(uuid => !Guid.TryParseExact(uuid, "D", out _));
+        if (invalido is not null)
+        {
+            return $"El UUID relacionado «{invalido}» no es válido.";
+        }
+
         return null;
     }
 

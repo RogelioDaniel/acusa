@@ -185,7 +185,11 @@ public sealed class DocumentoService(
             solicitud.Fecha,
             string.IsNullOrWhiteSpace(solicitud.FormaPago) ? null : solicitud.FormaPago.Trim(),
             string.IsNullOrWhiteSpace(solicitud.UsoCfdi) ? null : solicitud.UsoCfdi.Trim().ToUpperInvariant(),
-            solicitud.IdDireccionEnvio);
+            solicitud.IdDireccionEnvio,
+            solicitud.IdMoneda,
+            solicitud.TipoCambio,
+            MetodosPago.Normalizar(solicitud.MetodoPago),
+            solicitud.Relacion?.Normalizada());
 
         var motivo = politica.Validar(documento);
         if (motivo is not null)
@@ -196,6 +200,70 @@ public sealed class DocumentoService(
         ExigirSesion();
         return await gateway.CrearAsync(documento, ct);
     }
+
+    public async Task<ResultadoCrearDocumento> CrearAbonoAsync(NuevoAbono solicitud, CancellationToken ct)
+    {
+        var abono = solicitud.Normalizado();
+        var motivo = politica.Validar(abono);
+        if (motivo is not null)
+        {
+            return AbonoInvalido(motivo);
+        }
+
+        ExigirSesion();
+        var facturas = new List<FacturaAbonada>();
+        foreach (var abonada in abono.Facturas)
+        {
+            var factura = await gateway.BuscarAsync(abonada.Concepto, abonada.Serie ?? string.Empty, abonada.Folio, ct);
+            motivo = MotivoParaNoAbonar(abono, abonada, factura);
+            if (motivo is not null)
+            {
+                return AbonoInvalido(motivo);
+            }
+
+            facturas.Add(abonada with { Uuid = factura!.Uuid });
+        }
+
+        return await gateway.CrearAbonoAsync(abono with { Facturas = facturas }, ct);
+    }
+
+    private static string? MotivoParaNoAbonar(NuevoAbono abono, FacturaAbonada abonada, Documento? factura)
+    {
+        if (factura is null)
+        {
+            return $"No existe la factura {abonada}.";
+        }
+
+        if (factura.Cancelado)
+        {
+            return $"La factura {abonada} está cancelada.";
+        }
+
+        if (string.IsNullOrWhiteSpace(factura.Uuid))
+        {
+            return $"La factura {abonada} no está timbrada; tímbrela antes de registrar el abono.";
+        }
+
+        if (!string.Equals(factura.ClienteCodigo, abono.ClienteCodigo, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"La factura {abonada} es del cliente {factura.ClienteCodigo}, no de {abono.ClienteCodigo}.";
+        }
+
+        if (factura.IdMoneda != abono.IdMoneda)
+        {
+            return $"La factura {abonada} está en la moneda {factura.IdMoneda} y el abono en la moneda {abono.IdMoneda}; deben ser la misma.";
+        }
+
+        if (factura.Pendiente is { } pendiente && abonada.Importe > pendiente)
+        {
+            return $"El importe {abonada.Importe} es mayor que el saldo pendiente {pendiente} de la factura {abonada}.";
+        }
+
+        return null;
+    }
+
+    private static ResultadoCrearDocumento AbonoInvalido(string mensaje) =>
+        new(TipoResultadoCrear.Invalido, Mensaje: mensaje);
 
     private void ExigirSesion()
     {

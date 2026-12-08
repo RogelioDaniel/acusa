@@ -13,6 +13,9 @@ namespace Acusa.Sdk.Worker;
 /// </summary>
 public sealed class Ejecutor(ClienteService clientes, ProductoService productos, DocumentoService documentos)
 {
+    private const int MonedaPesos = 1;
+    private const string FechaConFormatoIncorrecto = "La fecha debe venir como año-mes-día, por ejemplo 2026-11-09.";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
@@ -31,6 +34,8 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
                 Operaciones.ProductoCrear => await CrearProductoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoLeer => await LeerDocumentoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoCrear => await CrearDocumentoAsync(tarea.Payload, ct),
+                Operaciones.DocumentoCrearConOpciones => await CrearDocumentoAsync(tarea.Payload, ct),
+                Operaciones.AbonoCrear => await CrearAbonoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoEmitir => await EmitirDocumentoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoCancelar => await CancelarDocumentoAsync(tarea.Payload, ct),
                 Operaciones.ClienteActualizar => await ActualizarClienteAsync(tarea.Payload, ct),
@@ -117,16 +122,9 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
             }
         }
 
-        var textoFecha = TextoOpcional(p, "fecha");
-        DateOnly? fecha = null;
-        if (!string.IsNullOrWhiteSpace(textoFecha))
+        if (!FechaValida(p, out var fecha))
         {
-            if (!DateOnly.TryParseExact(textoFecha.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var f))
-            {
-                return Falla("La fecha debe venir como año-mes-día, por ejemplo 2026-11-09.");
-            }
-
-            fecha = f;
+            return Falla(FechaConFormatoIncorrecto);
         }
 
         int? idDireccionEnvio = null;
@@ -137,9 +135,82 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
 
         var nuevo = new NuevoDocumento(
             Texto(p, "concepto"), TextoOpcional(p, "serie"), Texto(p, "clienteCodigo"), Texto(p, "referencia"), partidas,
-            fecha, TextoOpcional(p, "formaPago"), TextoOpcional(p, "usoCfdi"), idDireccionEnvio);
+            fecha, TextoOpcional(p, "formaPago"), TextoOpcional(p, "usoCfdi"), idDireccionEnvio,
+            EnteroOpcional(p, "idMoneda") ?? MonedaPesos, NumeroOpcional(p, "tipoCambio") ?? 1m, TextoOpcional(p, "metodoPago"), Relacion(p));
         var r = await documentos.CrearAsync(nuevo, ct);
         return r.Tipo == TipoResultadoCrear.Creado ? Ok(r.Documento) : Falla(r.Mensaje, r.CodigoSdk);
+    }
+
+    private async Task<ResultadoTarea> CrearAbonoAsync(JsonElement datos, CancellationToken ct)
+    {
+        if (!FechaValida(datos, out var fecha))
+        {
+            return Falla(FechaConFormatoIncorrecto);
+        }
+
+        var facturas = new List<FacturaAbonada>();
+        if (datos.TryGetProperty("facturas", out var lista) && lista.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var factura in lista.EnumerateArray())
+            {
+                facturas.Add(new FacturaAbonada(
+                    Texto(factura, "concepto"), TextoOpcional(factura, "serie"), (long)Numero(factura, "folio"), Numero(factura, "importe")));
+            }
+        }
+
+        var abono = new NuevoAbono(
+            Texto(datos, "concepto"),
+            TextoOpcional(datos, "serie"),
+            Texto(datos, "clienteCodigo"),
+            Texto(datos, "referencia"),
+            Numero(datos, "importe"),
+            facturas,
+            fecha,
+            TextoOpcional(datos, "formaPago"),
+            EnteroOpcional(datos, "idMoneda") ?? MonedaPesos,
+            NumeroOpcional(datos, "tipoCambio") ?? 1m,
+            TextoOpcional(datos, "tipoRelacion"));
+        var resultado = await documentos.CrearAbonoAsync(abono, ct);
+        if (resultado.Tipo != TipoResultadoCrear.Creado)
+        {
+            return Falla(resultado.Mensaje, resultado.CodigoSdk);
+        }
+
+        return Ok(resultado.Documento);
+    }
+
+    private static RelacionCfdi? Relacion(JsonElement datos)
+    {
+        if (!datos.TryGetProperty("relacion", out var relacion) || relacion.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var uuids = new List<string>();
+        if (relacion.TryGetProperty("uuids", out var lista) && lista.ValueKind == JsonValueKind.Array)
+        {
+            uuids.AddRange(lista.EnumerateArray().Select(uuid => uuid.ToString()));
+        }
+
+        return new RelacionCfdi(Texto(relacion, "tipo"), uuids);
+    }
+
+    private static bool FechaValida(JsonElement datos, out DateOnly? fecha)
+    {
+        fecha = null;
+        var texto = TextoOpcional(datos, "fecha")?.Trim();
+        if (string.IsNullOrEmpty(texto))
+        {
+            return true;
+        }
+
+        if (!DateOnly.TryParseExact(texto, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var fechaLeida))
+        {
+            return false;
+        }
+
+        fecha = fechaLeida;
+        return true;
     }
 
     private async Task<ResultadoTarea> EmitirDocumentoAsync(JsonElement p, CancellationToken ct)

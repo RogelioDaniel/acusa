@@ -25,7 +25,11 @@ public sealed record Documento(
     decimal Neto,
     decimal Total,
     bool Cancelado,
-    string? Uuid);
+    string? Uuid,
+    int IdMoneda = 1,
+    decimal TipoCambio = 1m,
+    string? MetodoPago = null,
+    decimal? Pendiente = null);
 
 /// <summary>Una partida del documento.</summary>
 /// <param name="ProductoCodigo">Producto que ya exista.</param>
@@ -62,7 +66,11 @@ public sealed record NuevoDocumento(
     DateOnly? Fecha = null,
     string? FormaPago = null,
     string? UsoCfdi = null,
-    int? IdDireccionEnvio = null);
+    int? IdDireccionEnvio = null,
+    int IdMoneda = 1,
+    decimal TipoCambio = 1m,
+    string? MetodoPago = null,
+    RelacionCfdi? Relacion = null);
 
 /// <summary>Resultado de <see cref="DocumentoService.CrearAsync"/>.</summary>
 public sealed record ResultadoCrearDocumento(

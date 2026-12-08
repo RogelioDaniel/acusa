@@ -8,7 +8,7 @@ using Acusa.Orquestador.Facturacion;
 
 namespace Acusa.Orquestador.Rest;
 
-public static class ApiRest
+public static partial class ApiRest
 {
     public const string TipoCliente = "cliente";
     public const string TipoProducto = "producto";
@@ -74,6 +74,7 @@ public static class ApiRest
         RutaDeEmpresa(porEmpresa, "GET", "/productos/buscar", false, BuscarProductoAsync);
         RutaDeEmpresa(porEmpresa, "POST", "/documentos/crear", true, CrearDocumentoAsync);
         RutaDeEmpresa(porEmpresa, "GET", "/documentos/buscar", false, BuscarDocumentoAsync);
+        MapearAbonos(porEmpresa);
 
         RutaDeRecurso(aplicacion, "GET", "/api/clientes/{id:long}/consultar", TipoCliente, false, LeerClienteAsync);
         RutaDeRecurso(aplicacion, "PATCH", "/api/clientes/{id:long}/actualizar", TipoCliente, true, ActualizarClienteAsync);
@@ -778,6 +779,7 @@ public static class ApiRest
             errores.Add($"Referencia admite hasta {LongitudMaximaReferencia} caracteres");
         }
 
+        var opciones = OpcionesFactura.Leer(cuerpo, errores);
         var clienteCodigo = ResolverCodigo(contexto, cuerpo, "clienteId", "clienteCodigo", TipoCliente, "Cliente", errores);
         int? idDireccionEnvio = null;
         if (cuerpo["direccionEnvioId"] is { } nodoDireccionEnvio && clienteCodigo is not null)
@@ -805,6 +807,11 @@ public static class ApiRest
             if (Numero(movimiento["precio"]) is < 0)
             {
                 errores.Add($"Movimiento {indice + 1}: precio debe ser 0 o mayor");
+            }
+
+            if (!opciones.EnPesos && Numero(movimiento["precio"]) is null)
+            {
+                errores.Add($"Movimiento {indice + 1}: precio es obligatorio cuando idMoneda no es 1, porque el precio del producto puede estar en otra moneda");
             }
 
             foreach (var campo in new[] { "ivaPorcentaje", "retencionIvaPorcentaje", "iepsPorcentaje" })
@@ -904,9 +911,10 @@ public static class ApiRest
             serie = seriePedida.Trim();
         }
 
-        var creacion = await contexto.Ejecutar(Operaciones.DocumentoCrear, new
+        var concepto = Texto(cuerpo["concepto"])!.Trim();
+        object datos = new
         {
-            concepto = Texto(cuerpo["concepto"])!.Trim(),
+            concepto,
             serie,
             clienteCodigo,
             referencia,
@@ -915,7 +923,17 @@ public static class ApiRest
             usoCfdi = usoDelCfdi,
             idDireccionEnvio,
             partidas,
-        }, llaveDelDocumento);
+        };
+        var operacion = Operaciones.DocumentoCrear;
+        if (opciones.Presentes)
+        {
+            var datosConOpciones = JsonSerializer.SerializeToNode(datos)!.AsObject();
+            opciones.Agregar(datosConOpciones);
+            datos = datosConOpciones;
+            operacion = Operaciones.DocumentoCrearConOpciones;
+        }
+
+        var creacion = await contexto.Ejecutar(operacion, datos, llaveDelDocumento);
         if (conReferenciaPedida && creacion.Error == EjecutorCola.MensajeOrdenCambiada)
         {
             return Errores.Json(
@@ -925,33 +943,7 @@ public static class ApiRest
                 tareaId: creacion.TareaId);
         }
 
-        if (!creacion.Ok)
-        {
-            return Responder(contexto, creacion, 201);
-        }
-
-        if (ClaveDeDocumento(creacion.Datos, Texto(cuerpo["concepto"])!.Trim()) is not { } clave)
-        {
-            return Responder(contexto, creacion, 201);
-        }
-
-        var id = contexto.Almacen.RegistrarRecurso(contexto.Quien.ClienteId, TipoDocumento, contexto.Empresa, clave);
-        if (!creacion.Repetida)
-        {
-            return Responder(contexto, creacion, 201, id);
-        }
-
-        var documento = DocumentoDeClave(clave);
-        var estadoActual = await contexto.Ejecutar(
-            Operaciones.DocumentoLeer,
-            new { concepto = documento.Concepto, serie = documento.Serie, folio = documento.Folio },
-            null);
-        if (!estadoActual.Ok)
-        {
-            return Responder(contexto, creacion, 201, id);
-        }
-
-        return Responder(contexto, estadoActual with { TareaId = creacion.TareaId }, 201, id);
+        return await ResponderDocumentoCreado(contexto, creacion, concepto);
     }
 
     private static async Task<IResult> BuscarDocumentoAsync(Contexto contexto)

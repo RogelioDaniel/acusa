@@ -12,6 +12,8 @@ public interface IDocumentoGateway
     /// <summary>Crea el documento ya validado. Consume un folio del concepto.</summary>
     Task<ResultadoCrearDocumento> CrearAsync(NuevoDocumento documento, CancellationToken ct);
 
+    Task<ResultadoCrearDocumento> CrearAbonoAsync(NuevoAbono abono, CancellationToken ct);
+
     /// <summary>
     /// Timbra un documento que ya existe y no está timbrado. Lo valida el servicio; aquí solo se ejecuta.
     /// Timbrar consume un timbre del PAC y no se deshace: solo se puede cancelar.

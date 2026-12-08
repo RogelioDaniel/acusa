@@ -18,6 +18,8 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
 
     private readonly ConcurrentDictionary<(string Concepto, string Serie, long Folio), Documento> _documentos = new();
     private readonly ConcurrentDictionary<(string Concepto, string Serie), long> _folios = new();
+    private readonly ConcurrentDictionary<int, RelacionCfdi> _relaciones = new();
+    private readonly ConcurrentDictionary<int, IReadOnlyList<FacturaAbonada>> _abonos = new();
     private int _ultimoId;
 
     public Task<Documento?> BuscarAsync(string concepto, string serie, long folio, CancellationToken ct) =>
@@ -57,7 +59,71 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
     {
         var cancelado = documento with { Cancelado = true };
         Guardar(cancelado);
+        if (_abonos.TryRemove(documento.Id, out var facturas))
+        {
+            AjustarSaldos(facturas, 1);
+        }
+
         return Task.FromResult(new ResultadoDocumento(TipoResultadoDocumento.Hecho, cancelado));
+    }
+
+    public IReadOnlyDictionary<int, RelacionCfdi> Relaciones => _relaciones;
+
+    public async Task<ResultadoCrearDocumento> CrearAbonoAsync(NuevoAbono abono, CancellationToken ct)
+    {
+        if (await clientes.BuscarAsync(abono.ClienteCodigo, ct) is null)
+        {
+            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: $"No existe el cliente {abono.ClienteCodigo}.");
+        }
+
+        var serie = abono.Serie ?? string.Empty;
+        var folio = _folios.AddOrUpdate((abono.Concepto, serie), 1, (_, actual) => actual + 1);
+        var fecha = (abono.Fecha?.ToDateTime(TimeOnly.MinValue) ?? DateTime.Now).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture) + " 00:00:00:000";
+        string? serieDelDocumento = null;
+        if (serie.Length > 0)
+        {
+            serieDelDocumento = serie;
+        }
+
+        var creado = new Documento(
+            Interlocked.Increment(ref _ultimoId),
+            abono.Concepto,
+            serieDelDocumento,
+            folio,
+            fecha,
+            abono.ClienteCodigo,
+            abono.Referencia,
+            abono.Importe,
+            abono.Importe,
+            Cancelado: false,
+            Uuid: null,
+            abono.IdMoneda,
+            abono.TipoCambio,
+            Pendiente: abono.Importe - abono.Facturas.Sum(factura => factura.Importe));
+        Guardar(creado);
+        Relacionar(creado.Id, abono.RelacionConFacturas());
+        _abonos[creado.Id] = abono.Facturas;
+        AjustarSaldos(abono.Facturas, -1);
+        return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, creado);
+    }
+
+    private void Relacionar(int idDocumento, RelacionCfdi? relacion)
+    {
+        if (relacion is not null)
+        {
+            _relaciones[idDocumento] = relacion;
+        }
+    }
+
+    private void AjustarSaldos(IReadOnlyList<FacturaAbonada> facturas, int signo)
+    {
+        foreach (var abonada in facturas)
+        {
+            if (_documentos.TryGetValue((abonada.Concepto, abonada.Serie ?? string.Empty, abonada.Folio), out var factura))
+            {
+                Guardar(factura with { Pendiente = factura.Pendiente + signo * abonada.Importe });
+            }
+        }
     }
 
     private void Guardar(Documento d) => _documentos[(d.Concepto, d.Serie ?? string.Empty, d.Folio)] = d;
@@ -110,9 +176,14 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
             neto,
             Total: Math.Round(hayImpuestos ? neto + impuestos : neto * (1 + TasaIva), 2),
             Cancelado: false,
-            Uuid: null);
+            Uuid: null,
+            documento.IdMoneda,
+            documento.TipoCambio,
+            documento.MetodoPago);
+        creado = creado with { Pendiente = creado.Total };
 
         _documentos[(documento.Concepto, serie, folio)] = creado;
+        Relacionar(creado.Id, documento.Relacion);
         return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, creado);
     }
 }

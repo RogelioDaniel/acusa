@@ -62,6 +62,12 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEditarMovimiento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaMovimiento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaCambiosMovimiento();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSiguienteFolio(string concepto, StringBuilder serie, ref double folio);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAltaDocumentoCargoAbono(ref TDocumento documento);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSaldarDocumento_Param(
+        string conceptoPagar, string seriePagar, double folioPagar, string conceptoPago, string seriePago, double folioPago, double importe, int idMoneda, string fecha);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAgregarRelacionCFDI2(string concepto, string serie, string folio, string tipoRelacion, string uuid);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEditarDocumento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSetDatoDocumento(string campo, string valor);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaDocumento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelarModificacionDocumento();

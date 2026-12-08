@@ -35,6 +35,8 @@ public sealed class ApiRestTests : IDisposable
 
         public bool SinVariasDirecciones { get; set; }
 
+        public HashSet<string> OperacionesNoImplementadas { get; } = [];
+
         private int _ultimaDireccion;
 
         public HashSet<string> TiposSinRespuesta { get; } = [];
@@ -156,7 +158,17 @@ public sealed class ApiRestTests : IDisposable
                 return Correcto(JsonSerializer.SerializeToElement(new { codigo = datos.GetProperty("codigo").GetString(), precio1 = 25 }), tareaId);
             }
 
-            if (tipo == Operaciones.DocumentoCrear)
+            if (OperacionesNoImplementadas.Contains(tipo))
+            {
+                return new ResultadoOrden(false, null, $"Este worker no implementa '{tipo}'.", null, false, tareaId);
+            }
+
+            if (tipo == Operaciones.AbonoCrear)
+            {
+                return Correcto(JsonSerializer.SerializeToElement(new { id = 41, concepto = datos.GetProperty("concepto").GetString(), serie = "P", folio = 3 }), tareaId);
+            }
+
+            if (tipo is Operaciones.DocumentoCrear or Operaciones.DocumentoCrearConOpciones)
             {
                 return Correcto(JsonSerializer.SerializeToElement(new { id = 40, concepto = datos.GetProperty("concepto").GetString(), serie = "A", folio = 7 }), tareaId);
             }
@@ -748,6 +760,338 @@ public sealed class ApiRestTests : IDisposable
 
         var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
         Assert.Equal("referencia:EMPRESA1:FAC-0001:documento", creacion.Llave);
+    }
+
+    private static JsonObject FacturaConOpciones(string formaPago = "01") => new()
+    {
+        ["concepto"] = "5",
+        ["clienteCodigo"] = "CLI1",
+        ["fecha"] = "2026-12-02",
+        ["formaPago"] = formaPago,
+        ["usoCfdi"] = "G03",
+        ["regimenFiscal"] = "601",
+        ["movimientos"] = new JsonArray(new JsonObject { ["productoCodigo"] = "PR1", ["unidades"] = 1, ["precio"] = 10 }),
+    };
+
+    private Task<HttpResponseMessage> EnviarFacturaAsync(JsonObject factura) =>
+        _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", factura);
+
+    private async Task ComprobarRechazoAsync(HttpResponseMessage respuesta, string textoEsperado)
+    {
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains(textoEsperado));
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo is Operaciones.DocumentoCrear or Operaciones.DocumentoCrearConOpciones or Operaciones.AbonoCrear);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_SinOpciones_UsaLaOperacionDeSiempre()
+    {
+        await EnviarFacturaAsync(FacturaConOpciones());
+
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+        Assert.False(creacion.Payload.TryGetProperty("idMoneda", out _));
+    }
+
+    [Fact]
+    public async Task CrearDocumento_EnOtraMoneda_MandaMonedaYTipoDeCambio()
+    {
+        var factura = FacturaConOpciones();
+        factura["idMoneda"] = 2;
+        factura["tipoCambio"] = 18.5m;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrearConOpciones).Payload;
+        Assert.Equal(2, creacion.GetProperty("idMoneda").GetInt32());
+        Assert.Equal(18.5m, creacion.GetProperty("tipoCambio").GetDecimal());
+    }
+
+    [Fact]
+    public async Task CrearDocumento_OtraMonedaSinTipoDeCambio_Responde422()
+    {
+        var factura = FacturaConOpciones();
+        factura["idMoneda"] = 2;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, "tipoCambio es obligatorio");
+    }
+
+    [Fact]
+    public async Task CrearDocumento_PesosConTipoDeCambio_Responde422()
+    {
+        var factura = FacturaConOpciones();
+        factura["tipoCambio"] = 18.5m;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, "solo se envía con una moneda distinta");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-2")]
+    [InlineData("USD")]
+    public async Task CrearDocumento_IdMonedaInvalido_Responde422(string idMoneda)
+    {
+        var factura = FacturaConOpciones();
+        factura["idMoneda"] = idMoneda;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, "idMoneda debe ser");
+    }
+
+    [Fact]
+    public async Task CrearDocumento_OtraMonedaSinPrecio_Responde422()
+    {
+        var factura = FacturaConOpciones();
+        factura["idMoneda"] = 2;
+        factura["tipoCambio"] = 18.5m;
+        factura["movimientos"]![0]!.AsObject().Remove("precio");
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, "precio es obligatorio");
+    }
+
+    [Fact]
+    public async Task CrearDocumento_MetodoPpdConFormaDePago99_LoManda()
+    {
+        var factura = FacturaConOpciones("99");
+        factura["metodoPago"] = "ppd";
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrearConOpciones).Payload;
+        Assert.Equal("PPD", creacion.GetProperty("metodoPago").GetString());
+    }
+
+    [Theory]
+    [InlineData("PPD", "03", "la forma de pago es 99")]
+    [InlineData("PUE", "99", "no puede ser 99")]
+    [InlineData("CONTADO", "03", "PUE o PPD")]
+    public async Task CrearDocumento_MetodoYFormaDePagoIncompatibles_Responde422(string metodoPago, string formaPago, string textoEsperado)
+    {
+        var factura = FacturaConOpciones(formaPago);
+        factura["metodoPago"] = metodoPago;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, textoEsperado);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ConRelacionDeSustitucion_MandaTipoYUuids()
+    {
+        var factura = FacturaConOpciones();
+        factura["relacion"] = new JsonObject { ["tipo"] = "04", ["uuids"] = new JsonArray("aaaaaaaa-0000-4000-8000-000000000001") };
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var relacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrearConOpciones).Payload.GetProperty("relacion");
+        Assert.Equal("04", relacion.GetProperty("tipo").GetString());
+        Assert.Equal("AAAAAAAA-0000-4000-8000-000000000001", relacion.GetProperty("uuids")[0].GetString());
+    }
+
+    [Theory]
+    [InlineData("08", "aaaaaaaa-0000-4000-8000-000000000001", "relacion.tipo")]
+    [InlineData("04", "no-es-uuid", "no es un UUID")]
+    public async Task CrearDocumento_RelacionInvalida_Responde422(string tipo, string uuid, string textoEsperado)
+    {
+        var factura = FacturaConOpciones();
+        factura["relacion"] = new JsonObject { ["tipo"] = tipo, ["uuids"] = new JsonArray(uuid) };
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        await ComprobarRechazoAsync(respuesta, textoEsperado);
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ConOpcionesYWorkerAnterior_PideActualizarElWorker()
+    {
+        _worker.OperacionesNoImplementadas.Add(Operaciones.DocumentoCrearConOpciones);
+        var factura = FacturaConOpciones();
+        factura["idMoneda"] = 2;
+        factura["tipoCambio"] = 18.5m;
+
+        var respuesta = await EnviarFacturaAsync(factura);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("versión anterior"));
+    }
+
+    private static JsonObject Abono(params (long DocumentoId, decimal Importe)[] facturas) => new()
+    {
+        ["clienteCodigo"] = "CLI1",
+        ["fecha"] = "2026-12-02",
+        ["formaPago"] = "03",
+        ["facturas"] = new JsonArray(facturas.Select(factura => (JsonNode)new JsonObject { ["documentoId"] = factura.DocumentoId, ["importe"] = factura.Importe }).ToArray()),
+    };
+
+    private Task<HttpResponseMessage> EnviarAbonoAsync(string ruta, JsonObject abono) =>
+        _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/{ruta}/crear", abono);
+
+    private async Task ComprobarAbonoRechazadoAsync(HttpResponseMessage respuesta, string textoEsperado)
+    {
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains(textoEsperado));
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.AbonoCrear);
+    }
+
+    [Fact]
+    public async Task CrearPago_FacturaExistente_MandaElAbonoConElConceptoPorOmision()
+    {
+        var factura = await CrearDocumentoAsync();
+
+        var respuesta = await EnviarAbonoAsync("pagos", Abono((factura, 100m)));
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var abono = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.AbonoCrear).Payload;
+        Assert.Equal("10", abono.GetProperty("concepto").GetString());
+        Assert.Equal(100m, abono.GetProperty("importe").GetDecimal());
+        Assert.Equal(7, abono.GetProperty("facturas")[0].GetProperty("folio").GetInt64());
+        Assert.False(abono.TryGetProperty("tipoRelacion", out _));
+    }
+
+    [Fact]
+    public async Task CrearPago_Creado_SePuedeTimbrarConSuId()
+    {
+        var factura = await CrearDocumentoAsync();
+        var creado = await EnviarAbonoAsync("pagos", Abono((factura, 100m)));
+        var id = (await creado.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
+
+        var timbrado = await _http.PostAsync($"/api/documentos/{id}/timbrar", null);
+
+        Assert.Equal(HttpStatusCode.OK, timbrado.StatusCode);
+        var emision = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoEmitir).Payload;
+        Assert.Equal("10", emision.GetProperty("concepto").GetString());
+        Assert.Equal(3, emision.GetProperty("folio").GetInt64());
+    }
+
+    [Fact]
+    public async Task CrearPago_DocumentoInexistente_Responde422()
+    {
+        var respuesta = await EnviarAbonoAsync("pagos", Abono((9999, 100m)));
+
+        await ComprobarAbonoRechazadoAsync(respuesta, "no existe el documento 9999");
+    }
+
+    [Fact]
+    public async Task CrearPago_FacturaRepetida_Responde422()
+    {
+        var factura = await CrearDocumentoAsync();
+
+        var respuesta = await EnviarAbonoAsync("pagos", Abono((factura, 50m), (factura, 50m)));
+
+        await ComprobarAbonoRechazadoAsync(respuesta, "está repetido");
+    }
+
+    [Fact]
+    public async Task CrearPago_ImporteMenorQueLaSuma_Responde422()
+    {
+        var factura = await CrearDocumentoAsync();
+        var pago = Abono((factura, 100m));
+        pago["importe"] = 60m;
+
+        var respuesta = await EnviarAbonoAsync("pagos", pago);
+
+        await ComprobarAbonoRechazadoAsync(respuesta, "menor que la suma");
+    }
+
+    [Fact]
+    public async Task CrearPago_FormaDePago99_Responde422()
+    {
+        var factura = await CrearDocumentoAsync();
+        var pago = Abono((factura, 100m));
+        pago["formaPago"] = "99";
+
+        var respuesta = await EnviarAbonoAsync("pagos", pago);
+
+        await ComprobarAbonoRechazadoAsync(respuesta, "no puede ser 99");
+    }
+
+    [Fact]
+    public async Task CrearPago_MismaReferencia_DevuelveElMismoPago()
+    {
+        var factura = await CrearDocumentoAsync();
+        var pago = Abono((factura, 100m));
+        pago["referencia"] = "PAGO-1";
+
+        var primero = await EnviarAbonoAsync("pagos", pago);
+        var segundo = await EnviarAbonoAsync("pagos", pago);
+
+        var tareaPrimero = (await primero.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tareaId").GetString();
+        var tareaSegundo = (await segundo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("tareaId").GetString();
+        Assert.Equal(tareaPrimero, tareaSegundo);
+    }
+
+    [Fact]
+    public async Task CrearPago_MismaReferenciaConOtroImporte_Responde409()
+    {
+        var factura = await CrearDocumentoAsync();
+        var pago = Abono((factura, 100m));
+        pago["referencia"] = "PAGO-2";
+        await EnviarAbonoAsync("pagos", pago);
+        pago["importe"] = 150m;
+
+        var respuesta = await EnviarAbonoAsync("pagos", pago);
+
+        Assert.Equal(HttpStatusCode.Conflict, respuesta.StatusCode);
+    }
+
+    [Fact]
+    public async Task CrearPago_WorkerAnterior_PideActualizarElWorker()
+    {
+        _worker.OperacionesNoImplementadas.Add(Operaciones.AbonoCrear);
+        var factura = await CrearDocumentoAsync();
+
+        var respuesta = await EnviarAbonoAsync("pagos", Abono((factura, 100m)));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains((await LeerErrorAsync(respuesta)).Detalles, detalle => detalle.Contains("versión anterior"));
+    }
+
+    [Fact]
+    public async Task CrearNotaCredito_SinConcepto_Responde422()
+    {
+        var factura = await CrearDocumentoAsync();
+
+        var respuesta = await EnviarAbonoAsync("notas-credito", Abono((factura, 100m)));
+
+        await ComprobarAbonoRechazadoAsync(respuesta, "Concepto");
+    }
+
+    [Fact]
+    public async Task CrearNotaCredito_SinTipoDeRelacion_UsaLa01()
+    {
+        var factura = await CrearDocumentoAsync();
+        var nota = Abono((factura, 100m));
+        nota["concepto"] = "8";
+
+        var respuesta = await EnviarAbonoAsync("notas-credito", nota);
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var abono = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.AbonoCrear).Payload;
+        Assert.Equal("01", abono.GetProperty("tipoRelacion").GetString());
+    }
+
+    [Fact]
+    public async Task CrearNotaCredito_ConUsoCfdi_ActualizaElUsoDelCliente()
+    {
+        var factura = await CrearDocumentoAsync();
+        var nota = Abono((factura, 100m));
+        nota["concepto"] = "8";
+        nota["usoCfdi"] = "G02";
+        _worker.Ordenes.Clear();
+
+        await EnviarAbonoAsync("notas-credito", nota);
+
+        var actualizacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.ClienteActualizar).Payload;
+        Assert.Equal("G02", actualizacion.GetProperty("usoCfdi").GetString());
     }
 
     private static object FacturaConReferencia(string referencia, int unidades = 1) => new

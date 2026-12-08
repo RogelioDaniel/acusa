@@ -29,6 +29,8 @@ public class TimbradoTests
         public Task<Documento?> BuscarPorIdAsync(int id, CancellationToken ct) => interno.BuscarPorIdAsync(id, ct);
         public Task<ResultadoCrearDocumento> CrearAsync(NuevoDocumento documento, CancellationToken ct) => interno.CrearAsync(documento, ct);
 
+        public Task<ResultadoCrearDocumento> CrearAbonoAsync(NuevoAbono abono, CancellationToken ct) => interno.CrearAbonoAsync(abono, ct);
+
         public Task<ResultadoDocumento> EmitirAsync(Documento documento, string claveCertificado, CancellationToken ct)
         {
             Llamadas.Add("emitir");

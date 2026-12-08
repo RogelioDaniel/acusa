@@ -19,6 +19,8 @@ public static class Operaciones
     public const string ProductoCrear = "producto.crear";
     public const string ProductoLeer = "producto.leer";
     public const string DocumentoCrear = "documento.crear";
+    public const string DocumentoCrearConOpciones = "documento.crear-con-opciones";
+    public const string AbonoCrear = "abono.crear";
     public const string DocumentoLeer = "documento.leer";
     public const string DocumentoEmitir = "documento.emitir";
     public const string DocumentoCancelar = "documento.cancelar";
@@ -60,7 +62,7 @@ public static class Operaciones
     [
         ClienteCrear, ClienteLeer, ClienteActualizar, ProductoCrear, ProductoLeer, ProductoActualizar, DireccionCrear, DireccionLeer,
         DireccionesLeer, DireccionAgregar, DireccionActualizar,
-        DocumentoCrear, DocumentoLeer,
+        DocumentoCrear, DocumentoCrearConOpciones, DocumentoLeer, AbonoCrear,
         DocumentoEmitir, DocumentoCancelar, DocumentoEmitirLote, DocumentoCancelarLote, DocumentoObtenerArchivo,
     ];
 
