@@ -43,6 +43,7 @@ public sealed record SolicitudProbar(string? Url, string? Llave);
 public static class PanelLocal
 {
     private const string BaseEmpresas = @"C:\Compac\Empresas";
+    public const int CodigoSalidaParaReiniciar = 1;
 
     public static void Mapear(WebApplication app, ContextoPanel ctx, EstadoWorker estado, BitacoraProvider bitacora)
     {
@@ -215,12 +216,21 @@ public static class PanelLocal
             }
         });
 
-        panel.MapPost("/reiniciar", (IHostApplicationLifetime vida) =>
+        panel.MapPost("/reiniciar", (IHostApplicationLifetime vida, IHostLifetime cicloDeVida) =>
         {
             // El servicio de Windows se vuelve a levantar solo (recuperación configurada); en consola se abre de nuevo a mano.
+            MarcarSalidaParaReiniciar(cicloDeVida);
             _ = Task.Run(async () => { await Task.Delay(500); vida.StopApplication(); });
             return Results.Ok(new { reiniciando = true });
         });
+    }
+
+    public static void MarcarSalidaParaReiniciar(IHostLifetime cicloDeVida)
+    {
+        if (OperatingSystem.IsWindows() && cicloDeVida is System.ServiceProcess.ServiceBase servicio)
+        {
+            servicio.ExitCode = CodigoSalidaParaReiniciar;
+        }
     }
 
     private static string? Validar(SolicitudConfig c)

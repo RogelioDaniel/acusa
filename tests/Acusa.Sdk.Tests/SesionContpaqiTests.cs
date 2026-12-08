@@ -312,6 +312,24 @@ public sealed class SesionContpaqiTests : IDisposable
     }
 
     [Fact]
+    public async Task Iniciar_DespuesDeQueElServidorDeAplicacionesNoRespondio_QuedaLista()
+    {
+        _opciones.Inicio = "Credenciales";
+        _funcionesSdk.CodigoNombrePaq = 999986;
+        var sesion = CrearSesion(new ClaveFija("clave-de-prueba-0000"));
+        sesion.Iniciar();
+        await EsperarFinDeInicioAsync(sesion);
+        _funcionesSdk.CodigoNombrePaq = 0;
+
+        sesion.Iniciar();
+        await EsperarAsync(() => sesion.Estado.Estado == EstadoSesion.Lista);
+
+        Assert.Equal(EstadoSesion.Lista, sesion.Estado.Estado);
+        Assert.Equal(2, _funcionesSdk.Llamadas.Count(llamada => llamada == "FijarNombrePaq"));
+        Assert.Equal($"AbrirEmpresa({RutaEmpresa})", _funcionesSdk.Llamadas[^1]);
+    }
+
+    [Fact]
     public void EjecutarAsync_SesionSinIniciar_LanzaSdkNoListoException()
     {
         // Arrange

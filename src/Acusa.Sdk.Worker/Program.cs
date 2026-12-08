@@ -161,6 +161,7 @@ if (configurado)
         sp.GetRequiredService<ClienteOrquestador>(),
         sp.GetRequiredService<Ejecutor>(),
         sp.GetRequiredService<ISesionSdk>(),
+        new ReintentoSesion(sp.GetRequiredService<ISesionSdk>(), TimeProvider.System, TimeSpan.FromMinutes(1), opciones.UsaCredenciales),
         sp.GetRequiredService<EstadoWorker>(),
         configurado ? opciones.EmpresasAtendidas : new[] { empresa },
         opciones.RutaDe,

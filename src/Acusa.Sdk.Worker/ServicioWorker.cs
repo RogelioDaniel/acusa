@@ -35,7 +35,7 @@ public sealed class OpcionesOrquestador
 public sealed class ClienteOrquestador(HttpClient http, IOptions<OpcionesOrquestador> opciones)
 {
     /// <summary>Versión que se informa al portal.</summary>
-    public const string VersionWorker = "1.4.0";
+    public const string VersionWorker = "1.4.1";
 
     private string? _token;
     private DateTimeOffset _vence;
@@ -151,6 +151,7 @@ public sealed class ServicioWorker(
     ClienteOrquestador orquestador,
     Ejecutor ejecutor,
     ISesionSdk sesion,
+    ReintentoSesion reintento,
     EstadoWorker estado,
     IReadOnlyList<string> empresas,
     Func<string, string> rutaDe,
@@ -164,11 +165,12 @@ public sealed class ServicioWorker(
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         log.LogInformation("Worker {Worker} para {Cantidad} empresa(s): {Empresas}.", workerId, empresas.Count, string.Join(", ", empresas));
-        sesion.Iniciar();
+        reintento.Iniciar();
 
         var fallos = 0;
         var avisosRechazo = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var sesionAvisada = false;
+        string? ultimoAvisoSesion = null;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -177,7 +179,20 @@ public sealed class ServicioWorker(
                 {
                     // Con inicio por diálogo alguien debe escribir la clave en el equipo; mientras tanto no se toman tareas.
                     estado.Conexion("esperando-sdk", $"Sesión del SDK: {sesion.Estado.Estado}");
-                    log.LogInformation("Esperando la sesión del SDK (estado: {Estado}). {Motivo}", sesion.Estado.Estado, sesion.Estado.Mensaje);
+                    sesionAvisada = false;
+                    var avisoSesion = $"{sesion.Estado.Estado}|{sesion.Estado.Mensaje}";
+                    if (avisoSesion != ultimoAvisoSesion)
+                    {
+                        ultimoAvisoSesion = avisoSesion;
+                        log.LogInformation("Esperando la sesión del SDK (estado: {Estado}). {Motivo}", sesion.Estado.Estado, sesion.Estado.Mensaje);
+                    }
+
+                    if (reintento.ReintentarSiCorresponde())
+                    {
+                        ultimoAvisoSesion = null;
+                        log.LogInformation("Se vuelve a intentar abrir la sesión del SDK.");
+                    }
+
                     await Task.Delay(TimeSpan.FromSeconds(5), ct);
                     continue;
                 }
