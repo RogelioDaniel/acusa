@@ -14,6 +14,9 @@ public sealed partial class DocumentoGatewayContpaqi
     private const string VariasParcialidades = "2";
     private const string FormatoFecha = "MM/dd/yyyy";
     private const decimal ToleranciaTipoCambio = 0.0001m;
+    private const decimal ToleranciaImporte = 0.005m;
+    private const string CampoUsoImpuesto1 = "CUSAIMPUESTO1";
+    private const string ImpuestoSinUso = "1";
 
     private sealed record ProblemaSdk(string Mensaje, int? Codigo = null);
 
@@ -34,6 +37,7 @@ public sealed partial class DocumentoGatewayContpaqi
             return Invalido($"No existe el concepto {abono.Concepto}.", concepto);
         }
 
+        var neto = ImporteConImpuesto.NetoParaTotal(abono.Importe, PorcentajeIvaDelConcepto());
         var serie = new StringBuilder(abono.Serie ?? string.Empty, 64);
         double folio = 0;
         var siguiente = traza.Llamar(
@@ -56,11 +60,11 @@ public sealed partial class DocumentoGatewayContpaqi
             aReferencia = abono.Referencia,
             aNumMoneda = abono.IdMoneda,
             aTipoCambio = (double)abono.TipoCambio,
-            aImporte = (double)abono.Importe,
+            aImporte = (double)neto,
             aSistemaOrigen = Sistema,
         };
         var alta = traza.Llamar(
-            $"fAltaDocumentoCargoAbono('{abono.Concepto}','{serie}',{folio},'{abono.ClienteCodigo}',{abono.Importe})",
+            $"fAltaDocumentoCargoAbono('{abono.Concepto}','{serie}',{folio},'{abono.ClienteCodigo}',{neto})",
             () => SdkNative.fAltaDocumentoCargoAbono(ref estructura));
         if (alta != 0)
         {
@@ -76,7 +80,8 @@ public sealed partial class DocumentoGatewayContpaqi
                 Mensaje: $"CONTPAQi Comercial dio de alta el abono {abono.Concepto} {serieDelAbono} {folioDelAbono} sin error, pero no se pudo comprobar. No se aplicó a ninguna factura; revíselo en Comercial antes de reintentar.");
         }
 
-        var problema = AsignarDatosDelAbono(abono)
+        var problema = TotalDistintoAlPedido(abono)
+            ?? AsignarDatosDelAbono(abono)
             ?? Saldar(abono, serieDelAbono, folioDelAbono, fecha);
         if (problema is null && abono.RelacionConFacturas() is { } relacion)
         {
@@ -122,6 +127,61 @@ public sealed partial class DocumentoGatewayContpaqi
 
         idDocumento = Entero(Campo("CIDDOCUMENTO"));
         return idDocumento > 0;
+    }
+
+    private decimal PorcentajeIvaDelConcepto()
+    {
+        var usoDelImpuesto = DatoDelConcepto(CampoUsoImpuesto1);
+        if (usoDelImpuesto.Length == 0 || usoDelImpuesto == ImpuestoSinUso)
+        {
+            return 0m;
+        }
+
+        var idConcepto = (int)Decimal(DatoDelConcepto("CIDCONCEPTODOCUMENTO"));
+        var idCliente = new StringBuilder(64);
+        traza.Llamar(
+            "fLeeDatoCteProv('CIDCLIENTEPROVEEDOR')",
+            () => SdkNative.fLeeDatoCteProv("CIDCLIENTEPROVEEDOR", idCliente, idCliente.Capacity),
+            valor: () => idCliente.ToString().Trim());
+        double porcentaje = 0;
+        var lectura = traza.Llamar(
+            $"fRegresPorcentajeImpuesto({idConcepto},{idCliente.ToString().Trim()},0)",
+            () => SdkNative.fRegresPorcentajeImpuesto(idConcepto, (int)Decimal(idCliente.ToString().Trim()), 0, ref porcentaje),
+            valor: () => porcentaje.ToString(CultureInfo.InvariantCulture));
+        if (lectura != 0)
+        {
+            return 0m;
+        }
+
+        return (decimal)porcentaje;
+    }
+
+    private string DatoDelConcepto(string campo)
+    {
+        var valor = new StringBuilder(64);
+        var lectura = traza.Llamar(
+            $"fLeeDatoConceptoDocto('{campo}')",
+            () => SdkNative.fLeeDatoConceptoDocto(campo, valor, valor.Capacity),
+            valor: () => valor.ToString().Trim());
+        if (lectura != 0)
+        {
+            return string.Empty;
+        }
+
+        return valor.ToString().Trim();
+    }
+
+    private ProblemaSdk? TotalDistintoAlPedido(NuevoAbono abono)
+    {
+        var totalGuardado = Decimal(Campo("CTOTAL"));
+        var diferencia = totalGuardado - abono.Importe;
+        if (diferencia > -ToleranciaImporte && diferencia < ImporteConImpuesto.Centavo + ToleranciaImporte)
+        {
+            return null;
+        }
+
+        return new ProblemaSdk(
+            $"CONTPAQi Comercial calculó un total de {totalGuardado.ToString(CultureInfo.InvariantCulture)} para el documento y se pidió {abono.Importe.ToString(CultureInfo.InvariantCulture)}. Revise los impuestos del concepto {abono.Concepto} en Comercial.");
     }
 
     private ProblemaSdk? AsignarDatosDelAbono(NuevoAbono abono)

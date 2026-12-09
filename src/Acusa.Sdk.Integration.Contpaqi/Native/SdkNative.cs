@@ -55,6 +55,7 @@ internal static class SdkNative
 
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaConceptoDocto(string codigo);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoConceptoDocto(string campo, StringBuilder valor, int longitud);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fRegresPorcentajeImpuesto(int idConceptoDocumento, int idClienteProveedor, int idProducto, ref double porcentajeImpuesto);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAltaDocumento(ref int idDocumento, ref TDocumento documento);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAltaMovimiento(int idDocumento, ref int idMovimiento, ref TMovimiento movimiento);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSetDatoMovimiento(string campo, string valor);
