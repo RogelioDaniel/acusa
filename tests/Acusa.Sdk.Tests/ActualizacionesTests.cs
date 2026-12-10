@@ -128,7 +128,15 @@ public sealed class VersionesWorkerApiTests : IDisposable
         {
             try { File.Delete(archivo); } catch (IOException) { }
         }
+
+        if (Directory.Exists(CarpetaDePaquetes))
+        {
+            Directory.Delete(CarpetaDePaquetes, recursive: true);
+        }
     }
+
+    private string CarpetaDePaquetes =>
+        Path.Combine(Path.GetDirectoryName(_base)!, Path.GetFileNameWithoutExtension(_base) + "-paquetes-worker");
 
     private Task<HttpResponseMessage> PublicarAsync(string version, byte[] paquete, string firma, string claveAdmin = "clave-admin-de-prueba-16+")
     {
@@ -159,6 +167,28 @@ public sealed class VersionesWorkerApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, publicada.StatusCode);
         Assert.Equal("1.2.0", (await consulta.Content.ReadFromJsonAsync<ManifiestoActualizacion>())!.Version);
         Assert.Equal(paquete, await descarga.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task Publicar_FirmaValida_ElPaqueteQuedaEnDiscoSinArchivosTemporales()
+    {
+        var paquete = FirmanteDePrueba.PaqueteCompleto();
+
+        await PublicarAsync("1.2.0", paquete, _firmante.Firmar("1.2.0", paquete).Firma);
+
+        Assert.Equal(paquete, await File.ReadAllBytesAsync(Path.Combine(CarpetaDePaquetes, "acusa-worker-1.2.0.zip")));
+        Assert.Empty(Directory.GetFiles(CarpetaDePaquetes, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task Publicar_FirmaDeOtraLlave_NoDejaArchivos()
+    {
+        using var otro = new FirmanteDePrueba();
+        var paquete = FirmanteDePrueba.PaqueteCompleto();
+
+        await PublicarAsync("1.2.0", paquete, otro.Firmar("1.2.0", paquete).Firma);
+
+        Assert.Empty(Directory.GetFiles(CarpetaDePaquetes));
     }
 
     [Fact]

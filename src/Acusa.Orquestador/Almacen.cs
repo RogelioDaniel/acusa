@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json;
 using Acusa.Contrato;
 using Microsoft.Data.Sqlite;
@@ -9,14 +9,19 @@ namespace Acusa.Orquestador;
 public sealed class Almacen
 {
     private readonly string _cadena;
+    private readonly string _carpetaPaquetesWorker;
 
     public Almacen(string rutaBaseDatos)
     {
-        var carpeta = Path.GetDirectoryName(Path.GetFullPath(rutaBaseDatos));
+        var rutaCompleta = Path.GetFullPath(rutaBaseDatos);
+        var carpeta = Path.GetDirectoryName(rutaCompleta);
         if (!string.IsNullOrEmpty(carpeta))
         {
             Directory.CreateDirectory(carpeta);
         }
+
+        _carpetaPaquetesWorker = Path.Combine(carpeta ?? string.Empty, Path.GetFileNameWithoutExtension(rutaCompleta) + "-paquetes-worker");
+        Directory.CreateDirectory(_carpetaPaquetesWorker);
 
         _cadena = new SqliteConnectionStringBuilder { DataSource = rutaBaseDatos, Pooling = true }.ToString();
         Ejecutar("PRAGMA journal_mode=WAL;");
@@ -66,12 +71,18 @@ public sealed class Almacen
 
     // ---- Versiones del worker --------------------------------------------------------------
 
-    /// <summary>Guarda (o reemplaza) una versión publicada del worker con su paquete. La firma ya fue verificada.</summary>
-    public void GuardarVersionWorker(Acusa.Contrato.ManifiestoActualizacion manifiesto, byte[] paquete) =>
+    public string RutaTemporalDePaqueteWorker() =>
+        Path.Combine(_carpetaPaquetesWorker, "subida-" + Guid.NewGuid().ToString("N") + ".tmp");
+
+    /// <summary>Guarda (o reemplaza) una versión publicada del worker; su paquete queda en disco, no en la base. La firma ya fue verificada.</summary>
+    public void GuardarVersionWorker(Acusa.Contrato.ManifiestoActualizacion manifiesto, string rutaPaqueteRecibido)
+    {
+        File.Move(rutaPaqueteRecibido, RutaDePaqueteWorker(manifiesto.Version), overwrite: true);
         Ejecutar(
-            "INSERT OR REPLACE INTO worker_versiones (version, sha256, tamano, firma, notas, publicada, paquete) VALUES ($v, $s, $t, $f, $n, $p, $d)",
+            "INSERT OR REPLACE INTO worker_versiones (version, sha256, tamano, firma, notas, publicada, paquete) VALUES ($v, $s, $t, $f, $n, $p, X'')",
             ("$v", manifiesto.Version), ("$s", manifiesto.Sha256), ("$t", manifiesto.Tamano), ("$f", manifiesto.Firma),
-            ("$n", manifiesto.Notas), ("$p", manifiesto.Publicada.ToString("O")), ("$d", paquete));
+            ("$n", manifiesto.Notas), ("$p", manifiesto.Publicada.ToString("O")));
+    }
 
     /// <summary>Versiones publicadas, sin el paquete, de la más nueva a la más vieja.</summary>
     public IReadOnlyList<Acusa.Contrato.ManifiestoActualizacion> ListarVersionesWorker()
@@ -90,13 +101,25 @@ public sealed class Almacen
         return [.. versiones.OrderByDescending(v => Version.TryParse(v.Version, out var numero) ? numero : new Version(0, 0))];
     }
 
-    /// <summary>Paquete de una versión publicada, o <c>null</c> si no existe.</summary>
-    public byte[]? PaqueteWorker(string version)
+    /// <summary>Ruta del paquete de una versión publicada, o <c>null</c> si no existe.</summary>
+    public string? PaqueteWorker(string version)
     {
-        using var conexion = Abrir();
-        using var comando = Comando(conexion, "SELECT paquete FROM worker_versiones WHERE version=$v", ("$v", version));
-        return comando.ExecuteScalar() as byte[];
+        if (!Version.TryParse(version, out _))
+        {
+            return null;
+        }
+
+        var ruta = RutaDePaqueteWorker(version);
+        if (!File.Exists(ruta))
+        {
+            return null;
+        }
+
+        return ruta;
     }
+
+    private string RutaDePaqueteWorker(string version) =>
+        Path.Combine(_carpetaPaquetesWorker, "acusa-worker-" + version + ".zip");
 
     // ---- Administración -------------------------------------------------------------------
 

@@ -489,23 +489,40 @@ app.MapPost("/api/admin/worker/versiones", async Task<IResult> (HttpContext http
         limite.MaxRequestBodySize = 400L * 1024 * 1024;
     }
 
-    using var memoria = new MemoryStream();
-    await http.Request.Body.CopyToAsync(memoria, http.RequestAborted);
-    var paquete = memoria.ToArray();
-    if (paquete.Length == 0)
+    var paqueteRecibido = a.RutaTemporalDePaqueteWorker();
+    try
     {
-        return Errores.Json(400, "El cuerpo debe traer el paquete (.zip) de la versión.");
-    }
+        await using (var archivo = File.Create(paqueteRecibido))
+        {
+            await http.Request.Body.CopyToAsync(archivo, http.RequestAborted);
+        }
 
-    var manifiesto = new ManifiestoActualizacion(version, FirmaActualizaciones.Sha256De(new MemoryStream(paquete)), paquete.Length, firma, DateTime.UtcNow, notas);
-    if (!FirmaActualizaciones.Verificar(manifiesto, o.ClavePublicaActualizaciones))
+        var tamano = new FileInfo(paqueteRecibido).Length;
+        if (tamano == 0)
+        {
+            return Errores.Json(400, "El cuerpo debe traer el paquete (.zip) de la versión.");
+        }
+
+        string sha256;
+        await using (var archivo = File.OpenRead(paqueteRecibido))
+        {
+            sha256 = FirmaActualizaciones.Sha256De(archivo);
+        }
+
+        var manifiesto = new ManifiestoActualizacion(version, sha256, tamano, firma, DateTime.UtcNow, notas);
+        if (!FirmaActualizaciones.Verificar(manifiesto, o.ClavePublicaActualizaciones))
+        {
+            return Errores.Json(400, "La firma no corresponde a este paquete o no la hizo la llave autorizada.");
+        }
+
+        a.GuardarVersionWorker(manifiesto, paqueteRecibido);
+        app.Logger.LogInformation("Versión {Version} del worker publicada ({Tamano} bytes).", version, tamano);
+        return Results.Created($"/api/worker/actualizacion/{version}/paquete", manifiesto);
+    }
+    finally
     {
-        return Errores.Json(400, "La firma no corresponde a este paquete o no la hizo la llave autorizada.");
+        File.Delete(paqueteRecibido);
     }
-
-    a.GuardarVersionWorker(manifiesto, paquete);
-    app.Logger.LogInformation("Versión {Version} del worker publicada ({Tamano} bytes).", version, paquete.Length);
-    return Results.Created($"/api/worker/actualizacion/{version}/paquete", manifiesto);
 }).WithTags("Administración");
 
 worker.MapGet("/actualizacion", (string? version, HttpContext http, Almacen a, Seguridad seguridad) =>
@@ -523,9 +540,13 @@ worker.MapGet("/actualizacion", (string? version, HttpContext http, Almacen a, S
 worker.MapGet("/actualizacion/{version}/paquete", (string version, HttpContext http, Almacen a, Seguridad seguridad) =>
 {
     if (Autenticar(http, a, seguridad, Roles.Worker) is null) return Errores.NoAutorizado();
-    return a.PaqueteWorker(version) is { } paquete
-        ? Results.File(paquete, "application/zip", $"acusa-worker-{version}.zip")
-        : Errores.Json(404, "No existe esa versión.");
+    var paquete = a.PaqueteWorker(version);
+    if (paquete is null)
+    {
+        return Errores.Json(404, "No existe esa versión.");
+    }
+
+    return Results.File(paquete, "application/zip", $"acusa-worker-{version}.zip");
 });
 
 portal.MapGet("/worker/versiones", (HttpContext http, Almacen a, Seguridad seguridad) =>

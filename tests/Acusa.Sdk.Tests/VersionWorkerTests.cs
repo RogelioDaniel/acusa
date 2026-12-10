@@ -9,6 +9,6 @@ public sealed class VersionWorkerTests
     {
         var versionDelProyecto = typeof(ClienteOrquestador).Assembly.GetName().Version!.ToString(3);
 
-        Assert.Equal(versionDelProyecto, ClienteOrquestador.VersionWorker);
+        Assert.Equal(ClienteOrquestador.VersionWorker, versionDelProyecto);
     }
 }
