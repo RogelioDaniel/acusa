@@ -39,6 +39,7 @@ public sealed record Documento(
 /// <param name="IvaPorcentaje">Porcentaje de IVA (CPORCENTAJEIMPUESTO1). Cero: tasa 0. Vacío: el que aplique CONTPAQi Comercial, normalmente 16.</param>
 /// <param name="RetencionIvaPorcentaje">Porcentaje de retención de IVA (CPORCENTAJERETENCION2). Vacío: el que aplique CONTPAQi Comercial.</param>
 /// <param name="IepsPorcentaje">Porcentaje de IEPS (CPORCENTAJEIMPUESTO2). Vacío: el que aplique CONTPAQi Comercial.</param>
+/// <param name="Observaciones">Observaciones del movimiento (COBSERVAMOV). CONTPAQi Comercial las agrega a la descripción del concepto en el XML cuando el concepto del documento tiene «Observaciones en el XML» en Incluir.</param>
 public sealed record NuevaPartida(
     string ProductoCodigo,
     decimal Unidades,
@@ -46,7 +47,8 @@ public sealed record NuevaPartida(
     string? Almacen = null,
     decimal? IvaPorcentaje = null,
     decimal? RetencionIvaPorcentaje = null,
-    decimal? IepsPorcentaje = null);
+    decimal? IepsPorcentaje = null,
+    string? Observaciones = null);
 
 /// <summary>Documento sin timbrar (borrador). Timbrar y cancelar no forman parte de esta operación.</summary>
 /// <param name="Concepto">Código del concepto de documento, por ejemplo el de factura.</param>

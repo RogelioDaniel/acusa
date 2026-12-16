@@ -363,6 +363,48 @@ public sealed class ApiRestTests : IDisposable
     }
 
     [Fact]
+    public async Task CrearDocumento_MovimientoConObservaciones_LasEnviaAlWorker()
+    {
+        await CrearClienteAsync();
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", new
+        {
+            concepto = "5",
+            clienteCodigo = "CLI1",
+            fecha = "2026-11-25",
+            formaPago = "01",
+            usoCfdi = "G03",
+            regimenFiscal = "601",
+            movimientos = new[] { new { productoCodigo = "PR1", unidades = 1, precio = 10, observaciones = " Campaña de diciembre " } },
+        });
+
+        Assert.Equal(HttpStatusCode.Created, respuesta.StatusCode);
+        var creacion = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+        Assert.Equal("Campaña de diciembre", creacion.Payload.GetProperty("partidas")[0].GetProperty("observaciones").GetString());
+    }
+
+    [Fact]
+    public async Task CrearDocumento_ObservacionesMasLargasQueElLimite_Responde422()
+    {
+        await CrearClienteAsync();
+
+        var respuesta = await _http.PostAsJsonAsync($"/api/empresas/{Empresa1}/documentos/crear", new
+        {
+            concepto = "5",
+            clienteCodigo = "CLI1",
+            fecha = "2026-11-25",
+            formaPago = "01",
+            usoCfdi = "G03",
+            regimenFiscal = "601",
+            movimientos = new[] { new { productoCodigo = "PR1", unidades = 1, precio = 10, observaciones = new string('A', 901) } },
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.Contains("Movimiento 1: observaciones admite hasta 900 caracteres", await respuesta.Content.ReadAsStringAsync());
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.DocumentoCrear);
+    }
+
+    [Fact]
     public async Task ListarEmpresas_DevuelveElIdDeCadaEmpresa()
     {
         var empresas = await _http.GetFromJsonAsync<JsonElement>("/api/empresas/listar");

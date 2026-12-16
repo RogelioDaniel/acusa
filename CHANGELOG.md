@@ -1,5 +1,14 @@
 # Changelog
 
+## Worker 1.4.8 y Central · observaciones del movimiento
+
+- Cada movimiento de `POST /api/empresas/{empresaId}/documentos/crear` acepta `observaciones` (hasta 900 caracteres), que se guardan en
+  las observaciones del movimiento de CONTPAQi Comercial (`COBSERVAMOV`).
+- El XML de la factura toma la descripción del concepto del nombre del producto, no de su descripción. Comercial agrega las observaciones
+  a esa descripción cuando el concepto del documento tiene «Observaciones» en Escritura y «Observaciones en el XML» en Incluir
+  (Configuración › Conceptos › pestaña 3. Movimiento).
+- Un worker anterior a 1.4.8 ignora el campo.
+
 ## Worker 1.4.7
 
 - El listado de clientes y productos salta el registro «(Ninguno)» que CONTPAQi Comercial guarda con id 0 en cada catálogo.

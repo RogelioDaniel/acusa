@@ -128,8 +128,12 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
 
     private void Guardar(Documento d) => _documentos[(d.Concepto, d.Serie ?? string.Empty, d.Folio)] = d;
 
+    /// <summary>El último documento que se pidió crear, tal como llegó; sirve para revisar lo que se enviaría a CONTPAQi Comercial.</summary>
+    public NuevoDocumento? UltimoCreado { get; private set; }
+
     public async Task<ResultadoCrearDocumento> CrearAsync(NuevoDocumento documento, CancellationToken ct)
     {
+        UltimoCreado = documento;
         if (await clientes.BuscarAsync(documento.ClienteCodigo, ct) is null)
         {
             return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: $"No existe el cliente {documento.ClienteCodigo}.");

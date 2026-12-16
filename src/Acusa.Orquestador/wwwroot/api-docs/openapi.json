@@ -2085,6 +2085,11 @@
           "iepsPorcentaje": {
             "type": "number",
             "description": "Requiere que el concepto tenga activo el IEPS; si no, responde 422."
+          },
+          "observaciones": {
+            "type": "string",
+            "maxLength": 900,
+            "description": "Observaciones del movimiento (COBSERVAMOV), hasta 900 caracteres. El XML usa el nombre del producto como descripción del concepto; Comercial le agrega estas observaciones cuando el concepto del documento tiene «Observaciones en el XML» en Incluir."
           }
         }
       },

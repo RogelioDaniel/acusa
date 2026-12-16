@@ -19,6 +19,7 @@ public static partial class ApiRest
     private const int DireccionFiscal = 0;
     private const int DireccionEnvio = 1;
     private const int LongitudMaximaReferencia = 20;
+    private const int LongitudMaximaObservacionesMovimiento = 900;
     private const string AmbientePruebas = "pruebas";
     private const string AmbienteProduccion = "produccion";
     private const string PrefijoUuidDePruebas = "00000000-";
@@ -881,7 +882,7 @@ public static partial class ApiRest
             errores.Add("Movimientos: se necesita al menos uno");
         }
 
-        var partidasPedidas = new List<(string? ProductoCodigo, decimal? Unidades, decimal? Precio, string Almacen, decimal? Iva, decimal? RetencionIva, decimal? Ieps)>();
+        var partidasPedidas = new List<(string? ProductoCodigo, decimal? Unidades, decimal? Precio, string Almacen, decimal? Iva, decimal? RetencionIva, decimal? Ieps, string? Observaciones)>();
         for (var indice = 0; indice < movimientos.Count; indice++)
         {
             var movimiento = movimientos[indice];
@@ -916,6 +917,17 @@ public static partial class ApiRest
                 almacen = almacenPedido.Trim();
             }
 
+            string? observaciones = null;
+            if (Texto(movimiento["observaciones"])?.Trim() is { Length: > 0 } observacionesPedidas)
+            {
+                observaciones = observacionesPedidas;
+            }
+
+            if (observaciones is { Length: > LongitudMaximaObservacionesMovimiento })
+            {
+                errores.Add($"Movimiento {indice + 1}: observaciones admite hasta {LongitudMaximaObservacionesMovimiento} caracteres");
+            }
+
             partidasPedidas.Add((
                 productoCodigo,
                 Numero(movimiento["unidades"]),
@@ -923,7 +935,8 @@ public static partial class ApiRest
                 almacen,
                 Numero(movimiento["ivaPorcentaje"]),
                 Numero(movimiento["retencionIvaPorcentaje"]),
-                Numero(movimiento["iepsPorcentaje"])));
+                Numero(movimiento["iepsPorcentaje"]),
+                observaciones));
         }
 
         if (errores.Count > 0)
@@ -969,6 +982,7 @@ public static partial class ApiRest
                 ivaPorcentaje = partida.Iva,
                 retencionIvaPorcentaje = partida.RetencionIva,
                 iepsPorcentaje = partida.Ieps,
+                observaciones = partida.Observaciones,
             });
         }
 

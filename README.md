@@ -59,6 +59,10 @@ Los impuestos de cada movimiento son `ivaPorcentaje`, `retencionIvaPorcentaje` e
 uno, Comercial aplica el de su configuración (normalmente IVA 16). El IEPS y la retención requieren estar activos en el concepto. `usoCfdi` y `regimenFiscal` son
 obligatorios al crear un documento.
 
+La descripción de cada concepto del XML es el nombre del producto. Para agregarle texto, el movimiento acepta `observaciones` (hasta 900
+caracteres); Comercial las incluye en el XML cuando el concepto del documento tiene «Observaciones» en Escritura y «Observaciones en el
+XML» en Incluir (Configuración › Conceptos › pestaña 3. Movimiento).
+
 ## Despliegue
 
 **Acusa Central** corre en un contenedor (`deploy/nube/Dockerfile`, ver `deploy/nube/LEEME.md`). Con hosting sin disco, las llaves, las

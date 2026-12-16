@@ -30,6 +30,12 @@ public sealed partial record PoliticaEscritura(
     public const int LongitudMaximaSerie = 11;
     public const int MaximoPartidas = 50;
 
+    /// <summary>
+    /// El SAT admite hasta 1000 caracteres en la descripción del concepto; CONTPAQi Comercial la forma con el nombre del producto
+    /// (hasta 60) y las observaciones del movimiento, así que estas se limitan a 900.
+    /// </summary>
+    public const int LongitudMaximaObservacionesMovimiento = 900;
+
     /// <summary>Código en mayúsculas y sin espacios en los extremos.</summary>
     public static string NormalizarCodigo(string? codigo) => (codigo ?? string.Empty).Trim().ToUpperInvariant();
 
@@ -301,6 +307,11 @@ public sealed partial record PoliticaEscritura(
                 {
                     return $"El porcentaje de {nombre} de la partida {i + 1} debe estar entre 0 y 100.";
                 }
+            }
+
+            if (p.Observaciones is { Length: > LongitudMaximaObservacionesMovimiento })
+            {
+                return $"Las observaciones de la partida {i + 1} admiten hasta {LongitudMaximaObservacionesMovimiento} caracteres.";
             }
         }
 

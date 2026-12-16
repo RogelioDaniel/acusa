@@ -156,7 +156,8 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
             {
                 partidas.Add(new NuevaPartida(
                     Texto(x, "productoCodigo"), Numero(x, "unidades"), Numero(x, "precio"), TextoOpcional(x, "almacen"),
-                    NumeroOpcional(x, "ivaPorcentaje"), NumeroOpcional(x, "retencionIvaPorcentaje"), NumeroOpcional(x, "iepsPorcentaje")));
+                    NumeroOpcional(x, "ivaPorcentaje"), NumeroOpcional(x, "retencionIvaPorcentaje"), NumeroOpcional(x, "iepsPorcentaje"),
+                    TextoOpcional(x, "observaciones")));
             }
         }
 

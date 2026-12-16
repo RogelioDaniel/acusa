@@ -194,6 +194,7 @@ public sealed class DocumentoService(
                 {
                     ProductoCodigo = PoliticaEscritura.NormalizarCodigo(p.ProductoCodigo),
                     Almacen = string.IsNullOrWhiteSpace(p.Almacen) ? null : p.Almacen.Trim().ToUpperInvariant(),
+                    Observaciones = string.IsNullOrWhiteSpace(p.Observaciones) ? null : p.Observaciones.Trim(),
                 })
                 .ToList(),
             solicitud.Fecha,

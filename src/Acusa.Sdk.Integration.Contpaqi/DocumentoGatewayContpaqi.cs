@@ -455,8 +455,9 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
                 // CPORCENTAJEIMPUESTO1..3 y CPORCENTAJERETENCION1..2. «CPORCENTAJERETENCION» sin número y CPORCENTAJEIMPUESTO4 no
                 // existen (error 73). La retención de IVA va en CPORCENTAJERETENCION2. Sin editar y guardar el movimiento, Comercial
                 // ignora el porcentaje enviado y aplica el de su configuración; lo mismo pasa si no se le envía uno en cero (2026-12-13).
-                var impuestos = ImpuestosDelMovimiento.PorAsignar(partida);
-                if (impuestos.Count > 0)
+                // Las observaciones (COBSERVAMOV) se asignan en la misma edición.
+                var datos = DatosDelMovimiento.PorAsignar(partida);
+                if (datos.Count > 0)
                 {
                     e = traza.Llamar("fEditarMovimiento()", SdkNative.fEditarMovimiento);
                     if (e != 0)
@@ -464,9 +465,8 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
                         return ErrorConDocumentoIncompleto(id, $"fEditarMovimiento (partida {indice})", e);
                     }
 
-                    foreach (var (campo, porcentaje) in impuestos)
+                    foreach (var (campo, texto) in datos)
                     {
-                        var texto = porcentaje.ToString(CultureInfo.InvariantCulture);
                         e = traza.Llamar($"fSetDatoMovimiento('{campo}','{texto}')", () => SdkNative.fSetDatoMovimiento(campo, texto));
                         if (e != 0)
                         {
