@@ -36,14 +36,14 @@ public sealed class ObservacionesDelMovimientoTests
         new("FAC", "A", Cliente, "PRUEBA DOC 1", [partida]);
 
     [Fact]
-    public void DatosPorAsignar_ConObservaciones_LasEnviaEnCOBSERVAMOV()
+    public void DatosPorAsignar_ConObservaciones_LasEnviaEnCOBSERVAMOVSeparadasDelNombre()
     {
         var partida = new NuevaPartida(Producto, 1, 100m, IvaPorcentaje: 16m, Observaciones: "Campaña de diciembre");
 
         var datos = DatosDelMovimiento.PorAsignar(partida);
 
         Assert.Equal(
-            [("CPORCENTAJEIMPUESTO1", "16"), ("COBSERVAMOV", "Campaña de diciembre")],
+            [("CPORCENTAJEIMPUESTO1", "16"), ("COBSERVAMOV", " Campaña de diciembre")],
             datos.Select(dato => (dato.Campo, dato.Valor)));
     }
 

@@ -11,6 +11,9 @@ internal static class DatosDelMovimiento
     /// <summary>Observaciones del movimiento en admMovimientos.</summary>
     public const string CampoObservaciones = "COBSERVAMOV";
 
+    /// <summary>Comercial pega las observaciones al nombre del producto en la descripción del XML sin separarlas; este espacio las separa.</summary>
+    public const string SeparadorDelNombre = " ";
+
     public static IReadOnlyList<DatoDelMovimiento> PorAsignar(NuevaPartida partida)
     {
         var datos = ImpuestosDelMovimiento.PorAsignar(partida)
@@ -18,7 +21,7 @@ internal static class DatosDelMovimiento
             .ToList();
         if (!string.IsNullOrEmpty(partida.Observaciones))
         {
-            datos.Add(new DatoDelMovimiento(CampoObservaciones, partida.Observaciones));
+            datos.Add(new DatoDelMovimiento(CampoObservaciones, SeparadorDelNombre + partida.Observaciones));
         }
 
         return datos;

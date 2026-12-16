@@ -1,5 +1,10 @@
 # Changelog
 
+## Worker 1.4.9
+
+- Las observaciones del movimiento se guardan con un espacio al inicio, porque Comercial las pega al nombre del producto en la
+  descripción del XML sin separarlas.
+
 ## Worker 1.4.8 y Central · observaciones del movimiento
 
 - Cada movimiento de `POST /api/empresas/{empresaId}/documentos/crear` acepta `observaciones` (hasta 900 caracteres), que se guardan en
