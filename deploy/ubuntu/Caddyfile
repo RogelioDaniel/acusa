@@ -1,0 +1,8 @@
+{$ACUSA_DIRECCION} {
+	encode gzip
+
+	@administracion path /admin /admin/*
+	respond @administracion 403
+
+	reverse_proxy central:8080
+}

@@ -24,6 +24,7 @@ if (problema is not null)
     throw new InvalidOperationException(problema);
 }
 
+var empresasIniciales = EmpresaInicial.Leer(config.EmpresasIniciales);
 var almacen = new Almacen(config.BaseDatos);
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton(almacen);
@@ -42,6 +43,7 @@ builder.Services.AddHttpClient(Acusa.Orquestador.PacPruebas.EspejoPacPruebas.Nom
     cliente.Timeout = TimeSpan.FromSeconds(60);
 });
 builder.Services.AddHostedService<RecuperadorDeTareas>();
+builder.Services.AddHostedService<DepuradorDeArchivos>();
 
 // Primer arranque: si todavía no hay usuarios y se definió la cuenta inicial, se crea el cliente y su usuario.
 if (almacen.ContarUsuarios() == 0 && !string.IsNullOrWhiteSpace(config.CorreoInicial) && config.ClaveInicial.Length >= 10)
@@ -51,8 +53,20 @@ if (almacen.ContarUsuarios() == 0 && !string.IsNullOrWhiteSpace(config.CorreoIni
 
     // Hosting sin disco (Render Free): cada despliegue empieza con la base vacía. Estas variables, todas opcionales, la dejan
     // igual de lista que antes: empresas, llaves con el mismo valor y más usuarios del portal. Quedan en el panel del proveedor.
-    foreach (var e in config.EmpresasIniciales.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) almacen.AgregarEmpresa(cliente, e);
+    foreach (var empresa in empresasIniciales)
+    {
+        if (empresa.Numero is { } numero)
+        {
+            almacen.AgregarEmpresaConNumero(cliente, empresa.Nombre, numero);
+        }
+        else
+        {
+            almacen.AgregarEmpresa(cliente, empresa.Nombre);
+        }
+    }
+
     almacen.EmpresasConId(cliente);
+    almacen.EmpezarIdsEn(config.PrimerId);
     // Cada variable admite varias llaves separadas por coma o punto y coma (útil para cambiar de llave sin perder a quien aún usa la anterior).
     var llavesApi = config.LlaveApiInicial.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(l => l.StartsWith("ak_") && l.Length >= 30).Distinct().ToList();
     for (var i = 0; i < llavesApi.Count; i++) almacen.CrearLlaveConocida(cliente, Roles.Api, llavesApi[i], llavesApi.Count == 1 ? "Sistema cliente" : $"Sistema cliente {i + 1}");
@@ -675,8 +689,18 @@ public sealed class Opciones
     /// <summary>Contraseña inicial (mínimo 10 caracteres); va en variable de entorno, no en el repositorio.</summary>
     public string ClaveInicial { get; set; } = string.Empty;
 
-    /// <summary>Opcionales, solo para hosting sin disco: se aplican al crear la base vacía. Ver el primer arranque.</summary>
+    /// <summary>
+    /// Opcionales: se aplican al crear la base vacía. Ver el primer arranque. Las empresas van separadas por coma y pueden llevar el
+    /// número que ya tenían: <c>31:adEMPRESA</c>.
+    /// </summary>
     public string EmpresasIniciales { get; set; } = string.Empty;
+
+    /// <summary>Primer id que se asigna después de dar de alta las empresas iniciales. Al mudar Central evita repetir los ids anteriores.</summary>
+    public long PrimerId { get; set; } = 1;
+
+    /// <summary>Días que Central conserva el contenido de los XML y PDF descargados. Con 0 los conserva siempre.</summary>
+    public int DiasConArchivos { get; set; }
+
     public string LlaveApiInicial { get; set; } = string.Empty;
     public string LlaveWorkerInicial { get; set; } = string.Empty;
     /// <summary>Más usuarios del portal: <c>correo|nombre|contraseña;correo|nombre|contraseña</c>.</summary>

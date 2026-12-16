@@ -1,0 +1,37 @@
+# Acusa Central en un servidor Ubuntu: Central y Caddy (HTTPS). Guía: LEEME.md
+name: acusa
+
+services:
+  central:
+    image: acusa-central:${ACUSA_VERSION:?Falta ACUSA_VERSION en .env}
+    build:
+      context: ../..
+      dockerfile: deploy/nube/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${ACUSA_CARPETA:-/srv/acusa}/central.env
+        format: raw
+    volumes:
+      - ${ACUSA_CARPETA:-/srv/acusa}/datos:/datos
+    expose:
+      - "8080"
+    logging: &bitacora
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "10"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - central
+    environment:
+      ACUSA_DIRECCION: ${ACUSA_DIRECCION:?Falta ACUSA_DIRECCION en .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./${ACUSA_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${ACUSA_CARPETA:-/srv/acusa}/caddy:/data
+    logging: *bitacora

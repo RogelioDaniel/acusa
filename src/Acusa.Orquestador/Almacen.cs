@@ -197,6 +197,22 @@ public sealed class Almacen
     public bool AgregarEmpresa(string clienteId, string empresa) =>
         Ejecutar("INSERT OR IGNORE INTO empresas (cliente_id, nombre) VALUES ($c, $e)", ("$c", clienteId), ("$e", empresa)) > 0;
 
+    /// <summary>Da de alta la empresa con el número que ya tenía en otra instalación de Central.</summary>
+    public void AgregarEmpresaConNumero(string clienteId, string empresa, long numero)
+    {
+        AgregarEmpresa(clienteId, empresa);
+        Ejecutar(
+            "INSERT INTO recursos (id, cliente_id, tipo, empresa, clave, creado) VALUES ($id, $cliente, $tipo, $empresa, $empresa, $creado)",
+            ("$id", numero), ("$cliente", clienteId), ("$tipo", TipoEmpresa), ("$empresa", empresa), ("$creado", Ahora()));
+    }
+
+    /// <summary>Los ids que se asignen a partir de ahora empiezan en <paramref name="primero"/>, para no repetir los de otra instalación.</summary>
+    public void EmpezarIdsEn(long primero)
+    {
+        Ejecutar("INSERT INTO sqlite_sequence (name, seq) SELECT 'recursos', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'recursos')");
+        Ejecutar("UPDATE sqlite_sequence SET seq = $anterior WHERE name = 'recursos' AND seq < $anterior", ("$anterior", primero - 1));
+    }
+
     public bool EmpresaDelCliente(string clienteId, string empresa) =>
         Escalar("SELECT COUNT(*) FROM empresas WHERE cliente_id=$c AND nombre=$e COLLATE NOCASE", ("$c", clienteId), ("$e", empresa)) > 0;
 
@@ -615,6 +631,15 @@ public sealed class Almacen
             ("$ahora", Ahora()), ("$l", limite));
         return lecturas + fallidas;
     }
+
+    /// <summary>Quita el contenido de los XML y PDF entregados antes de <paramref name="antiguedad"/>. La tarea se conserva.</summary>
+    public int QuitarArchivosEntregados(TimeSpan antiguedad) =>
+        Ejecutar(
+            "UPDATE tareas SET resultado = $aviso WHERE tipo = $tipo AND estado = $completada AND terminada < $limite AND resultado <> $aviso",
+            ("$aviso", AvisoArchivoQuitado), ("$tipo", Operaciones.DocumentoObtenerArchivo), ("$completada", (int)EstadoTarea.Completada),
+            ("$limite", DateTime.UtcNow.Subtract(antiguedad).ToString("O", CultureInfo.InvariantCulture)));
+
+    private const string AvisoArchivoQuitado = """{"archivos":[],"aviso":"Central ya no guarda este archivo. Descárguelo de nuevo."}""";
 
     // ---- Workers --------------------------------------------------------------------------
 

@@ -363,7 +363,7 @@ function recordar(metodo, ruta, cuerpoTexto, res) {
 }
 
 function vistaResultado(res) {
-  const bien = res.estado >= 200 && res.estado < 300;
+  const bien = !res.fallo && res.estado >= 200 && res.estado < 300;
   const cuerpo = res.blob
     ? h("div", null, h("p", { class: "nota" }, res.datos), h("button", { class: "boton suave chico", onclick: () => { const a = h("a", { href: URL.createObjectURL(res.blob), download: "documento.pdf" }); document.body.append(a); a.click(); a.remove(); } }, "Descargar PDF"))
     : h("pre", null, res.datos.length > 20000 ? res.datos.slice(0, 20000) + "\n… (recortado)" : res.datos || "(sin contenido)");
@@ -536,40 +536,113 @@ function vistaProbar(raiz) {
   }).catch(falla(cuerpo));
 }
 
-/** Cliente, producto, documento, timbrado, XML y cancelación, con la respuesta de cada paso. */
+/** Mensaje cuando ningún worker en línea atiende la empresa; null si hay uno o si no se pudo consultar. */
+async function empresaSinWorker(empresa) {
+  let workers;
+  try {
+    const r = await enviar("GET", "/api/sdk/workers");
+    if (r.estado !== 200) return null;
+    workers = JSON.parse(r.datos);
+  } catch { return null; }
+  const nombre = empresa.toLowerCase();
+  if (workers.some((w) => w.enLinea && String(w.empresa).toLowerCase() === nombre)) return null;
+  return `Ningún worker en línea atiende «${empresa}»: las peticiones quedarían en espera sin procesarse. Elija otra empresa arriba o revise la sección Workers.`;
+}
+
+/** Cliente, producto, documento, timbrado, XML y cancelación, con la respuesta de cada paso. Una respuesta 202 se sigue en su tarea. */
 function flujoCompleto() {
   const cancelar = h("input", { type: "checkbox", id: "chk-cancelar" });
   const cantidad = h("input", { type: "number", min: "1", max: "200", value: "1", id: "num-facturas", style: "width:90px" });
+  const unidad = h("input", { type: "text", value: memoria.get("unidadFlujo") || "SERVICIO", id: "txt-unidad", style: "width:140px" });
   const salida = h("div");
   const boton = h("button", { class: "boton" }, "Correr el flujo");
   boton.addEventListener("click", async () => {
     const empresa = memoria.get("empresa");
     if (!empresa) { aviso("Registre una empresa en Configuración."); return; }
-    const total = Math.max(1, Math.min(200, Math.floor(Number(cantidad.value)) || 1));
-    const queCrea = total === 1 ? "una factura de $1" : `${total} facturas de $1`;
-    const queGasta = total === 1 ? "un timbre real" : `${total} timbres reales`;
-    if (!confirm(`El flujo crea un cliente, un producto y ${queCrea} en «${empresa}» y las timbra: gasta ${queGasta}. ¿Continuar?`)) return;
+    const unidadBase = unidad.value.trim();
+    if (!unidadBase) { aviso("Escriba la unidad del producto tal como existe en la empresa."); return; }
     boton.disabled = true; salida.replaceChildren();
+    const sinWorker = await empresaSinWorker(empresa);
+    if (sinWorker) {
+      salida.append(h("div", { class: "tarjeta" }, h("b", { class: "err" }, sinWorker)));
+      boton.disabled = false;
+      return;
+    }
+    const total = Math.max(1, Math.min(200, Math.floor(Number(cantidad.value)) || 1));
+    let queCrea = `${total} facturas de $1`;
+    let queGasta = `${total} timbres reales`;
+    if (total === 1) { queCrea = "una factura de $1"; queGasta = "un timbre real"; }
+    if (!confirm(`El flujo crea un cliente, un producto y ${queCrea} en «${empresa}» y las timbra: gasta ${queGasta}. ¿Continuar?`)) { boton.disabled = false; return; }
+    memoria.set("unidadFlujo", unidadBase);
     const ctx = {};
     const hoy = new Date().toISOString().slice(0, 10);
     const sufijo = String(Date.now()).slice(-6);
     const E = `/api/empresas/${encodeURIComponent(memoria.get("empresaId"))}`;
     const D = () => `/api/documentos/${ctx.documento}`;
     const llamar = async (m, ruta, c) => { const r = await enviar(m, ruta, c ? JSON.stringify(c) : null); recordar(m, ruta, c ? JSON.stringify(c) : "", r); return { ...r, ruta: `${m} ${ruta}` }; };
-    const pasos = [
-      ["Cliente", async () => { ctx.cliente = "ACUSACL" + sufijo; return llamar("POST", `${E}/clientes/crear`, { codigo: ctx.cliente, razonSocial: "CLIENTE ACUSA", rfc: "XAXX010101000", tipoCliente: 1, codigoPostal: "06600", pais: "México" }); }],
-      ["Producto de $1", async () => { ctx.producto = "ACUSAPR" + sufijo; return llamar("POST", `${E}/productos/crear`, { codigo: ctx.producto, nombre: "SERVICIO UN PESO", unidadBase: "Pieza", precio1: 1, claveSat: "81112200", tipoProducto: 3 }); }],
-      ["Documento", async () => {
-        const r = await llamar("POST", `${E}/documentos/crear`, { concepto: "5", serie: "ACUSA", clienteCodigo: ctx.cliente, referencia: "ACUSAFAC" + sufijo, fecha: hoy, formaPago: "03", usoCfdi: "S01", regimenFiscal: "616", movimientos: [{ productoCodigo: ctx.producto, unidades: 1, precio: 1, ivaPorcentaje: 16, retencionIvaPorcentaje: 0, iepsPorcentaje: 0 }] });
-        try { ctx.documento = JSON.parse(r.datos).id; } catch { /* el siguiente paso no se corre */ }
-        return r;
-      }],
-      ["Timbrado (XML en texto plano)", () => llamar("POST", D() + "/timbrar")],
-      ["XML del documento", () => llamar("GET", D() + "/descargar-xml")],
-    ];
-    if (cancelar.checked) pasos.push(["Cancelación (motivo 02)", () => llamar("POST", D() + "/cancelar", { motivo: "02" })]);
-
+    const datosDe = (r) => { try { return JSON.parse(r.datos); } catch { return null; } };
     const espera = (ms) => new Promise((listo) => setTimeout(listo, ms));
+
+    const seguirTarea = async (tareaId, avance) => {
+      const ruta = `/api/tareas/${encodeURIComponent(tareaId)}/consultar`;
+      const inicio = Date.now();
+      for (;;) {
+        const r = { ...(await enviar("GET", ruta)), ruta: "GET " + ruta };
+        const tarea = datosDe(r);
+        if (r.estado !== 200 || !tarea || tarea.estado === "Completada") return r;
+        if (tarea.estado === "Fallida") return { ...r, fallo: true };
+        const segundos = Math.round((Date.now() - inicio) / 1000);
+        if (tarea.estado === "Pendiente" && segundos >= 120) return { ...r, fallo: true, nota: "Ningún worker tomó la tarea en 2 minutos. Revise en Workers que el de esta empresa esté en línea." };
+        if (segundos >= 600) return { ...r, fallo: true, nota: "La tarea no terminó en 10 minutos." };
+        avance(`Llegó 202: se consulta la tarea ${tareaId} cada 3 segundos. Estado: ${estadoTexto(tarea.estado)}, ${segundos} s.`);
+        await espera(3000);
+      }
+    };
+    const llamarHastaTerminar = async (m, ruta, c, avance) => {
+      const r = await llamar(m, ruta, c);
+      if (r.estado !== 202) return [r];
+      const tareaId = (datosDe(r) || {}).tareaId;
+      if (typeof tareaId !== "string") return [r];
+      return [r, await seguirTarea(tareaId, avance)];
+    };
+    const crearFactura = async (cuerpo, avance) => {
+      const respuestas = [];
+      for (let intento = 1; intento <= 3; intento++) {
+        const parte = await llamarHastaTerminar("POST", `${E}/documentos/crear`, cuerpo, avance);
+        respuestas.push(...parte);
+        const ultima = parte[parte.length - 1];
+        if (parte.length === 1) {
+          let id = null;
+          if (ultima.estado === 201) id = (datosDe(ultima) || {}).id;
+          return { respuestas, id };
+        }
+        if (ultima.fallo || ultima.estado !== 200) return { respuestas, id: null };
+        avance("La tarea terminó; se repite la petición con la misma referencia para obtener el id sin duplicar la factura.");
+      }
+      return { respuestas, id: null };
+    };
+    const exigirId = (respuestas, id) => {
+      const ultima = respuestas[respuestas.length - 1];
+      if (id == null && !ultima.fallo && ultima.estado >= 200 && ultima.estado < 300) {
+        respuestas[respuestas.length - 1] = { ...ultima, fallo: true, nota: "La respuesta no trae el id del documento; el flujo se detiene." };
+      }
+      return respuestas;
+    };
+    const factura = (referencia, movimiento) => ({ concepto: "5", serie: "ACUSA", clienteCodigo: ctx.cliente, referencia, fecha: hoy, formaPago: "03", usoCfdi: "S01", regimenFiscal: "616", movimientos: [{ productoCodigo: ctx.producto, unidades: 1, precio: 1, ivaPorcentaje: 16, ...movimiento }] });
+
+    const pasos = [
+      ["Cliente", (avance) => { ctx.cliente = "ACUSACL" + sufijo; return llamarHastaTerminar("POST", `${E}/clientes/crear`, { codigo: ctx.cliente, razonSocial: "CLIENTE ACUSA", rfc: "XAXX010101000", tipoCliente: 1, codigoPostal: "06600", pais: "México" }, avance); }],
+      ["Producto de $1", (avance) => { ctx.producto = "ACUSAPR" + sufijo; return llamarHastaTerminar("POST", `${E}/productos/crear`, { codigo: ctx.producto, nombre: "SERVICIO UN PESO", unidadBase, precio1: 1, claveSat: "81112200", tipoProducto: 3 }, avance); }],
+      ["Documento", async (avance) => {
+        const { respuestas, id } = await crearFactura(factura("ACUSAFAC" + sufijo, { retencionIvaPorcentaje: 0, iepsPorcentaje: 0 }), avance);
+        ctx.documento = id;
+        return exigirId(respuestas, id);
+      }],
+      ["Timbrado (XML en texto plano)", (avance) => llamarHastaTerminar("POST", D() + "/timbrar", null, avance)],
+      ["XML del documento", (avance) => llamarHastaTerminar("GET", D() + "/descargar-xml", null, avance)],
+    ];
+    if (cancelar.checked) pasos.push(["Cancelación (motivo 02)", (avance) => llamarHastaTerminar("POST", D() + "/cancelar", { motivo: "02" }, avance)]);
+
     const vigilarPendientes = async (avance) => {
       let r = null;
       for (let vuelta = 0; vuelta < 600; vuelta++) {
@@ -586,14 +659,15 @@ function flujoCompleto() {
       pasos.splice(2, pasos.length - 2,
         [`${total} facturas de $1`, async (avance) => {
           ctx.documentos = [];
-          let r = null;
+          let ultima = null;
           for (let i = 1; i <= total; i++) {
-            r = await llamar("POST", `${E}/documentos/crear`, { concepto: "5", serie: "ACUSA", clienteCodigo: ctx.cliente, referencia: `ACUSAFAC${sufijo}-${i}`, fecha: hoy, formaPago: "03", usoCfdi: "S01", regimenFiscal: "616", movimientos: [{ productoCodigo: ctx.producto, unidades: 1, precio: 1, ivaPorcentaje: 16 }] });
-            if (r.estado !== 201) { if (r.estado === 202) throw new Error(`la factura ${i} no terminó de crearse a tiempo; el flujo se detiene.`); return r; }
-            ctx.documentos.push(JSON.parse(r.datos).id);
+            const { respuestas, id } = await crearFactura(factura(`ACUSAFAC${sufijo}-${i}`, {}), avance);
+            if (id == null) return exigirId(respuestas, id);
+            ctx.documentos.push(id);
+            ultima = respuestas[respuestas.length - 1];
             avance(`Creadas ${i} de ${total}.`);
           }
-          return { ...r, datos: JSON.stringify({ creadas: ctx.documentos.length, ids: ctx.documentos }, null, 2) };
+          return { ...ultima, datos: JSON.stringify({ creadas: ctx.documentos.length, ids: ctx.documentos }, null, 2) };
         }],
         ["Timbrado en lote", () => llamar("POST", "/api/documentos/timbrar", { documentos: ctx.documentos })],
         ["Tareas pendientes del timbrado", vigilarPendientes]);
@@ -609,9 +683,11 @@ function flujoCompleto() {
       const fila = h("div", { class: "tarjeta" }, h("h2", null, `${i + 1}. ${titulo}`), h("p", { class: "sub" }, "Enviando…"));
       salida.append(fila);
       try {
-        const r = await correr((texto) => { fila.lastChild.textContent = texto; });
-        fila.replaceChildren(h("h2", null, `${i + 1}. ${titulo}`), h("p", { class: "mono" }, r.ruta), vistaResultado(r));
-        if (r.estado < 200 || r.estado >= 300) fallo = true;
+        const resultado = await correr((texto) => { fila.lastChild.textContent = texto; });
+        const respuestas = [resultado].flat();
+        const ultima = respuestas[respuestas.length - 1];
+        fila.replaceChildren(h("h2", null, `${i + 1}. ${titulo}`), respuestas.map((r) => [h("p", { class: "mono" }, r.ruta), vistaResultado(r)]), ultima.nota && h("p", { class: "nota" }, ultima.nota));
+        if (ultima.fallo || ultima.estado < 200 || ultima.estado >= 300) fallo = true;
       } catch (e) { fila.replaceChildren(h("h2", null, `${i + 1}. ${titulo}`), h("p", { class: "err" }, "No se pudo enviar: " + e.message)); fallo = true; }
     }
     salida.append(h("div", { class: "tarjeta" }, h("b", null, fallo ? "El flujo se detuvo en el paso que falló." : "Flujo completo.")));
@@ -620,8 +696,9 @@ function flujoCompleto() {
   return h("div", null,
     h("div", { class: "tarjeta" }, h("div", { class: "fila-acciones", style: "align-items:center" }, boton,
       h("label", { for: "num-facturas", style: "display:flex;gap:8px;align-items:center" }, "Facturas", cantidad),
+      h("label", { for: "txt-unidad", style: "display:flex;gap:8px;align-items:center" }, "Unidad del producto", unidad),
       h("label", { for: "chk-cancelar", style: "display:flex;gap:8px;align-items:center" }, cancelar, "Cancelar al final (motivo 02)")),
-      h("p", { class: "nota" }, "Facturas de $1 más IVA. Con más de una, se timbran en lote y se muestran las tareas pendientes. Cada timbrado gasta un timbre del PAC.")),
+      h("p", { class: "nota" }, "Facturas de $1 más IVA. Antes de empezar se revisa que la empresa tenga un worker en línea. Si una respuesta llega con 202, el flujo consulta la tarea cada 3 segundos hasta que termina. La unidad debe existir en la empresa. Con más de una factura, se timbran en lote y se muestran las tareas pendientes. Cada timbrado gasta un timbre del PAC.")),
     salida);
 }
 

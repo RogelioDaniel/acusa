@@ -1,0 +1,19 @@
+# Para un servidor que todavía no tiene dirección web: certificado de Let's Encrypt a nombre de la IP. Dura 6 días y Caddy lo renueva solo.
+{
+	default_sni {$ACUSA_DIRECCION}
+}
+
+{$ACUSA_DIRECCION} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+
+	encode gzip
+
+	@administracion path /admin /admin/*
+	respond @administracion 403
+
+	reverse_proxy central:8080
+}
