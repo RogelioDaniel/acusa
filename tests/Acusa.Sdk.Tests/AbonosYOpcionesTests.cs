@@ -18,7 +18,7 @@ public sealed class AbonosYOpcionesTests
 
     private sealed class ClaveFija : IProveedorClaveCertificado
     {
-        public string? ObtenerClave() => "clave-de-prueba";
+        public string? ObtenerClave(string empresa) => "clave-de-prueba";
     }
 
     private sealed record Escenario(DocumentoService Servicio, DocumentoGatewayEnMemoria Gateway, Ejecutor Ejecutor);

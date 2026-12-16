@@ -15,7 +15,12 @@ public class TimbradoTests
 
     private sealed class ClaveFija(string? clave) : IProveedorClaveCertificado
     {
-        public string? ObtenerClave() => clave;
+        public string? ObtenerClave(string empresa) => clave;
+    }
+
+    private sealed class ClavePorEmpresa(Dictionary<string, string> claves) : IProveedorClaveCertificado
+    {
+        public string? ObtenerClave(string empresa) => claves.GetValueOrDefault(empresa);
     }
 
     /// <summary>Gateway que registra lo que recibe, para comprobar qué pasa (y qué no) hasta el SDK.</summary>
@@ -24,6 +29,7 @@ public class TimbradoTests
         public List<string> Llamadas { get; } = [];
         public string? ClaveRecibida { get; private set; }
         public string? MotivoRecibido { get; private set; }
+        public ResultadoDocumento? RechazoAlEmitir { get; set; }
 
         public Task<Documento?> BuscarAsync(string concepto, string serie, long folio, CancellationToken ct) => interno.BuscarAsync(concepto, serie, folio, ct);
         public Task<Documento?> BuscarPorIdAsync(int id, CancellationToken ct) => interno.BuscarPorIdAsync(id, ct);
@@ -35,6 +41,11 @@ public class TimbradoTests
         {
             Llamadas.Add("emitir");
             ClaveRecibida = claveCertificado;
+            if (RechazoAlEmitir is not null)
+            {
+                return Task.FromResult(RechazoAlEmitir);
+            }
+
             return interno.EmitirAsync(documento, claveCertificado, ct);
         }
 
@@ -57,9 +68,10 @@ public class TimbradoTests
         public required DocumentoService Servicio { get; init; }
         public required GatewayEspia Gateway { get; init; }
         public required DocumentoGatewayEnMemoria Memoria { get; init; }
+        public required SesionSimulada Sesion { get; init; }
     }
 
-    private static async Task<Escenario> CrearAsync(bool escritura = true, bool documentos = true, bool timbrado = true, string? clave = "secreto")
+    private static async Task<Escenario> CrearAsync(bool escritura = true, bool documentos = true, bool timbrado = true, string? clave = "secreto", IProveedorClaveCertificado? claves = null)
     {
         var clientes = new ClienteGatewayEnMemoria();
         var productos = new ProductoGatewayEnMemoria();
@@ -74,7 +86,8 @@ public class TimbradoTests
         {
             Memoria = memoria,
             Gateway = espia,
-            Servicio = new DocumentoService(espia, sesion, new PoliticaEscritura(escritura, documentos, timbrado), new ClaveFija(clave)),
+            Sesion = sesion,
+            Servicio = new DocumentoService(espia, sesion, new PoliticaEscritura(escritura, documentos, timbrado), claves ?? new ClaveFija(clave)),
         };
     }
 
@@ -98,6 +111,66 @@ public class TimbradoTests
         Assert.False(string.IsNullOrWhiteSpace(r.Documento!.Uuid));
         Assert.Equal("mi-clave", e.Gateway.ClaveRecibida);
         Assert.Equal(r.Documento.Uuid, (await e.Memoria.BuscarAsync("FAC", "A", d.Folio, default))!.Uuid);
+    }
+
+    [Theory]
+    [InlineData("adEMPRESA_A", "clave-a")]
+    [InlineData("adEMPRESA_B", "clave-b")]
+    public async Task EmitirAsync_WorkerConVariasEmpresas_UsaLaClaveDeLaEmpresaAbierta(string empresa, string claveEsperada)
+    {
+        var claves = new ClavePorEmpresa(new() { ["adEMPRESA_A"] = "clave-a", ["adEMPRESA_B"] = "clave-b" });
+        var escenario = await CrearAsync(claves: claves);
+        var documento = await NuevoDocumentoAsync(escenario);
+        await escenario.Sesion.CambiarEmpresaAsync($@"C:\Compac\Empresas\{empresa}\");
+
+        var resultado = await escenario.Servicio.EmitirAsync(Ref(documento), default);
+
+        Assert.Equal(TipoResultadoDocumento.Hecho, resultado.Tipo);
+        Assert.Equal(claveEsperada, escenario.Gateway.ClaveRecibida);
+    }
+
+    [Fact]
+    public async Task EmitirAsync_EmpresaSinClave_NombraLaEmpresaYNoTimbra()
+    {
+        var escenario = await CrearAsync(claves: new ClavePorEmpresa(new() { ["adEMPRESA_A"] = "clave-a" }));
+        var documento = await NuevoDocumentoAsync(escenario);
+        await escenario.Sesion.CambiarEmpresaAsync(@"C:\Compac\Empresas\adEMPRESA_B");
+
+        var resultado = await escenario.Servicio.EmitirAsync(Ref(documento), default);
+
+        Assert.Equal(TipoResultadoDocumento.Invalido, resultado.Tipo);
+        Assert.Contains("contraseña del certificado de adEMPRESA_B", resultado.Mensaje!);
+        Assert.Empty(escenario.Gateway.Llamadas);
+    }
+
+    [Fact]
+    public async Task EmitirAsync_CertificadoRechazado_DiceQueContrasenaRevisar()
+    {
+        var escenario = await CrearAsync(clave: "equivocada");
+        var documento = await NuevoDocumentoAsync(escenario);
+        await escenario.Sesion.CambiarEmpresaAsync(@"C:\Compac\Empresas\adEMPRESA_B");
+        escenario.Gateway.RechazoAlEmitir = new ResultadoDocumento(
+            TipoResultadoDocumento.ErrorSdk,
+            Mensaje: "fEmitirDocumento = 160401: Certificado - Error al validar el certificado",
+            CodigoSdk: 160401);
+
+        var resultado = await escenario.Servicio.EmitirAsync(Ref(documento), default);
+
+        Assert.Equal(160401, resultado.CodigoSdk);
+        Assert.StartsWith("fEmitirDocumento = 160401: Certificado - Error al validar el certificado.", resultado.Mensaje);
+        Assert.Contains("contraseña del certificado de adEMPRESA_B", resultado.Mensaje!);
+        Assert.DoesNotContain("equivocada", resultado.Mensaje!);
+    }
+
+    [Fact]
+    public async Task EmitirAsync_OtroErrorDelSdk_ConservaElMensaje()
+    {
+        var escenario = await CrearAsync();
+        var documento = await NuevoDocumentoAsync(escenario);
+        var rechazo = new ResultadoDocumento(TipoResultadoDocumento.ErrorSdk, Mensaje: "fEmitirDocumento = 160423: otro", CodigoSdk: 160423);
+        escenario.Gateway.RechazoAlEmitir = rechazo;
+
+        Assert.Equal(rechazo, await escenario.Servicio.EmitirAsync(Ref(documento), default));
     }
 
     [Fact]

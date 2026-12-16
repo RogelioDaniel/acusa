@@ -10,6 +10,8 @@ public sealed class DocumentoService(
     PoliticaEscritura politica,
     IProveedorClaveCertificado? certificado = null)
 {
+    private const int CertificadoNoValidado = 160401;
+
     /// <summary>
     /// Timbra un documento que ya existe. Antes de llamar al SDK comprueba que el timbrado esté habilitado,
     /// que el documento no esté cancelado ni timbrado ya (no se timbra dos veces) y que el worker
@@ -48,15 +50,27 @@ public sealed class DocumentoService(
             return Invalido($"El documento ya está timbrado (UUID {documento.Uuid}). No se timbra dos veces.", documento);
         }
 
-        var clave = certificado?.ObtenerClave();
+        var empresa = EmpresaAbierta();
+        var clave = certificado?.ObtenerClave(empresa);
         var enComercial = certificado?.ContrasenaGuardadaEnComercial == true;
         if (string.IsNullOrEmpty(clave) && !enComercial)
         {
-            return Invalido("Falta la contraseña del certificado. Guárdela en el panel del worker (Configuración); no se envía en la orden.");
+            return Invalido($"Falta la contraseña del certificado de {empresa}. Guárdela en la aplicación Acusa Worker; no se envía en la orden.");
         }
 
-        return await gateway.EmitirAsync(documento, clave ?? string.Empty, ct);
+        var resultado = await gateway.EmitirAsync(documento, clave ?? string.Empty, ct);
+        if (resultado.CodigoSdk != CertificadoNoValidado)
+        {
+            return resultado;
+        }
+
+        return resultado with
+        {
+            Mensaje = $"{resultado.Mensaje?.TrimEnd('.')}. Revise en la aplicación Acusa Worker la contraseña del certificado de {empresa}.",
+        };
     }
+
+    private string EmpresaAbierta() => Path.GetFileName((sesion.Estado.Empresa ?? string.Empty).TrimEnd('\\', '/'));
 
     /// <summary>
     /// Cancela un documento. Si está timbrado exige el motivo del SAT; si es un borrador sin timbrar lo cancela

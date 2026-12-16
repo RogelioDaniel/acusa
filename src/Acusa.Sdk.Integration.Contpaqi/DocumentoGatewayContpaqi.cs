@@ -264,6 +264,14 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
             : traza.Llamar(
                 $"fCancelaDocumentoConMotivo('{motivo}','{uuidSustituto}')",
                 () => SdkNative.fCancelaDocumentoConMotivo(motivo, uuidSustituto ?? string.Empty));
+        if (r == SdkNative.DocumentoSinEmitir)
+        {
+            return new ResultadoDocumento(
+                TipoResultadoDocumento.Invalido,
+                documento,
+                "La factura no está timbrada y CONTPAQi Comercial solo cancela facturas timbradas. Elimínela desde Comercial.");
+        }
+
         if (r != 0)
         {
             return ErrorDocumento(motivo is null ? "fCancelaDocumento" : "fCancelaDocumentoConMotivo", r);
@@ -340,6 +348,17 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
         if (concepto != 0)
         {
             return Invalido($"No existe el concepto {documento.Concepto}.", concepto);
+        }
+
+        if (ImpuestosDelMovimiento.SinUsoEnElConcepto(documento.Partidas, documento.Concepto, DatoDelConcepto) is { } impuestoSinUso)
+        {
+            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: impuestoSinUso);
+        }
+
+        var decimales = new DecimalesDeLaEmpresa(DecimalesDe("CDECIMALESUNIDADES"), DecimalesDe("CDECIMALESPRECIOVENTA"));
+        if (ImportesDelDocumento.DiferenciaPorRedondeo(documento.Partidas, decimales) is { } redondeo)
+        {
+            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: redondeo);
         }
 
         var maximoMovimientos = MaximoMovimientosDelConcepto();
@@ -432,18 +451,11 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
                     }
                 }
 
-                // Un impuesto que no viene en la orden, o viene en cero, no se asigna: Comercial lo deja en cero.
                 // Nombres reales de los campos del movimiento (admMovimientos, consultados en la empresa de pruebas el 2026-11-12):
                 // CPORCENTAJEIMPUESTO1..3 y CPORCENTAJERETENCION1..2. «CPORCENTAJERETENCION» sin número y CPORCENTAJEIMPUESTO4 no
-                // existen (error 73). La retención de IVA va en CPORCENTAJERETENCION2. La prueba real mostró que, sin editar y guardar el movimiento, Comercial ignora el porcentaje
-                // enviado y vuelve al valor por omisión (16 % de IVA, sin IEPS ni retención): por eso se edita y se guarda.
-                var impuestos = new[]
-                {
-                    ("CPORCENTAJEIMPUESTO1", partida.IvaPorcentaje),
-                    ("CPORCENTAJEIMPUESTO2", partida.IepsPorcentaje),
-                    ("CPORCENTAJERETENCION2", partida.RetencionIvaPorcentaje),
-                }.Where(x => x.Item2 is { } v && v != 0m).ToList();
-
+                // existen (error 73). La retención de IVA va en CPORCENTAJERETENCION2. Sin editar y guardar el movimiento, Comercial
+                // ignora el porcentaje enviado y aplica el de su configuración; lo mismo pasa si no se le envía uno en cero (2026-12-13).
+                var impuestos = ImpuestosDelMovimiento.PorAsignar(partida);
                 if (impuestos.Count > 0)
                 {
                     e = traza.Llamar("fEditarMovimiento()", SdkNative.fEditarMovimiento);
@@ -454,7 +466,7 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
 
                     foreach (var (campo, porcentaje) in impuestos)
                     {
-                        var texto = porcentaje!.Value.ToString(CultureInfo.InvariantCulture);
+                        var texto = porcentaje.ToString(CultureInfo.InvariantCulture);
                         e = traza.Llamar($"fSetDatoMovimiento('{campo}','{texto}')", () => SdkNative.fSetDatoMovimiento(campo, texto));
                         if (e != 0)
                         {
@@ -511,14 +523,29 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
                 CodigoSdk: r);
         }
 
+        var importes = LeerImportes();
         var guardado = Leer();
-        var diferencia = DiferenciaConLoPedido(documento, guardado);
+        var diferencia = DiferenciaConLoPedido(documento, guardado) ?? ImportesDelDocumento.Diferencia(documento.Partidas, importes);
         if (diferencia is not null)
         {
             return RechazoConDocumentoIncompleto(id, new ProblemaSdk(diferencia));
         }
 
         return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, guardado);
+    }
+
+    private ImportesGuardados LeerImportes() =>
+        new(ImporteLeido("CNETO"), ImporteLeido("CIMPUESTO1"), ImporteLeido("CIMPUESTO2"), ImporteLeido("CRETENCION2"));
+
+    private decimal? ImporteLeido(string campo)
+    {
+        var texto = Campo(campo);
+        if (texto.Length == 0)
+        {
+            return null;
+        }
+
+        return Decimal(texto);
     }
 
     private void Cancelar() =>
@@ -601,6 +628,31 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
         return (string.Empty, 0);
     }
 
+    private int? DecimalesDe(string campo)
+    {
+        var valor = new StringBuilder(64);
+        int lectura;
+        try
+        {
+            lectura = traza.Llamar(
+                $"fLeeDatoParametros('{campo}')",
+                () => SdkNative.fLeeDatoParametros(campo, valor, valor.Capacity),
+                valor: () => valor.ToString().Trim());
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+
+        var texto = valor.ToString().Trim();
+        if (lectura != 0 || texto.Length == 0)
+        {
+            return null;
+        }
+
+        return (int)Decimal(texto);
+    }
+
     private int MaximoMovimientosDelConcepto()
     {
         var valor = new StringBuilder(64);
@@ -652,6 +704,11 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
         if (resultado == 0)
         {
             resultado = traza.Llamar("fCancelaDocumento()", SdkNative.fCancelaDocumento);
+        }
+
+        if (resultado == SdkNative.DocumentoSinEmitir)
+        {
+            return $"El documento {descripcion} quedó sin timbrar en CONTPAQi Comercial, que no permite cancelar lo que no se ha timbrado; elimínelo desde ahí.";
         }
 
         if (resultado != 0)

@@ -8,12 +8,13 @@ namespace Acusa.Sdk.Worker;
 /// <summary>
 /// Configuración del worker cuando corre como servicio de Windows (cuenta SYSTEM, sin sesión de usuario ni variables de entorno).
 /// La escribe la aplicación Acusa Worker en <c>C:\ProgramData\Acusa</c>: <c>worker-desktop.json</c> (sin secretos) y los archivos
-/// <c>worker-llave.dat</c>, <c>worker-csd.dat</c> y <c>worker-sdk.dat</c>, cifrados con DPAPI de la máquina y con permisos solo para
-/// SYSTEM, Administradores y quien configuró. Aquí se traduce a los mismos valores que hoy pasa la aplicación por variables de entorno.
+/// <c>worker-llave.dat</c>, <c>worker-csd.dat</c>, <c>worker-csd-{empresa}.dat</c> y <c>worker-sdk.dat</c>, cifrados con DPAPI de la
+/// máquina y con permisos solo para SYSTEM, Administradores y quien configuró. Las contraseñas del certificado las lee
+/// <see cref="ClavesCertificado"/> en cada timbrado; lo demás se traduce aquí a la configuración del worker.
 /// </summary>
 public static class ConfiguracionServicio
 {
-    private static readonly string CarpetaServidor = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Acusa");
+    internal static readonly string CarpetaServidor = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Acusa");
     private static readonly byte[] Sal = Encoding.UTF8.GetBytes("acusa-worker");
 
     /// <summary>Agrega la configuración compartida y devuelve un resumen para la bitácora (sin secretos), o null si no hay configuración.</summary>
@@ -57,11 +58,7 @@ public static class ConfiguracionServicio
             var timbrado = Bool(c, "Timbrado");
             v["Contpaqi:PermitirDocumentos"] = (Bool(c, "Documentos") || timbrado) ? "true" : "false";
             v["Contpaqi:PermitirTimbrado"] = timbrado ? "true" : "false";
-            if (timbrado)
-            {
-                if (Bool(c, "CsdEnComercial")) v["Contpaqi:CertificadoGuardadoEnComercial"] = "true";
-                else if (Leer(carpeta, "worker-csd.dat") is { Length: > 0 } csd) Environment.SetEnvironmentVariable("ACUSA_CLAVE_CERTIFICADO", csd);
-            }
+            if (timbrado && Bool(c, "CsdEnComercial")) v["Contpaqi:CertificadoGuardadoEnComercial"] = "true";
 
             if (Leer(carpeta, "worker-sdk.dat") is { Length: > 0 } sdk) Environment.SetEnvironmentVariable("ACUSA_CLAVE_SDK", sdk);
         }
@@ -76,7 +73,7 @@ public static class ConfiguracionServicio
     private static IEnumerable<string> Lista(JsonElement c, string nombre) =>
         c.TryGetProperty(nombre, out var p) && p.ValueKind == JsonValueKind.Array ? p.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : [];
 
-    private static string? Leer(string carpeta, string nombre)
+    internal static string? Leer(string carpeta, string nombre)
     {
         try
         {

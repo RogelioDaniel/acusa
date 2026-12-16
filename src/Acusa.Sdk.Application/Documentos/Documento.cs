@@ -36,9 +36,9 @@ public sealed record Documento(
 /// <param name="Unidades">Mayor que cero.</param>
 /// <param name="Precio">Precio unitario; no puede ser negativo.</param>
 /// <param name="Almacen">Código de almacén; vacío usa el predeterminado del concepto.</param>
-/// <param name="IvaPorcentaje">Porcentaje de IVA (CPORCENTAJEIMPUESTO1). Vacío: no se aplica IVA.</param>
-/// <param name="RetencionIvaPorcentaje">Porcentaje de retención de IVA (CPORCENTAJERETENCION2). Vacío: no se aplica.</param>
-/// <param name="IepsPorcentaje">Porcentaje de IEPS (CPORCENTAJEIMPUESTO2). Vacío: no se aplica.</param>
+/// <param name="IvaPorcentaje">Porcentaje de IVA (CPORCENTAJEIMPUESTO1). Cero: tasa 0. Vacío: el que aplique CONTPAQi Comercial, normalmente 16.</param>
+/// <param name="RetencionIvaPorcentaje">Porcentaje de retención de IVA (CPORCENTAJERETENCION2). Vacío: el que aplique CONTPAQi Comercial.</param>
+/// <param name="IepsPorcentaje">Porcentaje de IEPS (CPORCENTAJEIMPUESTO2). Vacío: el que aplique CONTPAQi Comercial.</param>
 public sealed record NuevaPartida(
     string ProductoCodigo,
     decimal Unidades,
@@ -150,8 +150,9 @@ public static class MotivosCancelacion
 /// <summary>Contraseña del certificado de sello digital (CSD). Vive solo en el worker; no viaja en las órdenes.</summary>
 public interface IProveedorClaveCertificado
 {
-    /// <summary>Devuelve la contraseña, o <c>null</c> si no está configurada.</summary>
-    string? ObtenerClave();
+    /// <summary>Devuelve la contraseña para timbrar en <paramref name="empresa"/>, o <c>null</c> si no está configurada.</summary>
+    /// <param name="empresa">Carpeta de la empresa en CONTPAQi, por ejemplo <c>adMIEMPRESA</c>.</param>
+    string? ObtenerClave(string empresa);
 
     /// <summary>
     /// <c>true</c> si el worker no guarda la contraseña y Comercial usa la que ya tenga en su configuración: el SDK recibe

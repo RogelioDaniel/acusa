@@ -25,8 +25,6 @@ public sealed class Config
     public string PropietarioNombre { get; set; } = "";
     /// <summary>Abrir y arrancar el worker solo al iniciar sesión el propietario.</summary>
     public bool IniciarConWindows { get; set; }
-    /// <summary>Guardar la contraseña del certificado cifrada en este equipo, para que el worker timbre tras un reinicio automático.</summary>
-    public bool RecordarCsd { get; set; }
 
     // Conexión con CONTPAQi
     public string SqlServidor { get; set; } = @"localhost\COMPAC";
@@ -125,21 +123,45 @@ public static class Acceso
 /// <summary>
 /// Secretos del worker cifrados con DPAPI a nivel de equipo y con permisos solo para SYSTEM, Administradores y el propietario, de modo
 /// que el worker pueda reiniciarse solo sin que nadie escriba la contraseña, y que otros usuarios del servidor no puedan leerlos.
-/// La contraseña del certificado solo se guarda si el administrador lo pide.
+/// La contraseña del certificado se guarda por empresa; la general es para las empresas que no tienen una propia.
 /// </summary>
 public static class Secretos
 {
     private static readonly string ArchivoLlave = Path.Combine(Config.Carpeta, "worker-llave.dat");
-    private static readonly string ArchivoCsd = Path.Combine(Config.Carpeta, "worker-csd.dat");
     private static readonly byte[] Sal = Encoding.UTF8.GetBytes("acusa-worker");
 
     public static void GuardarLlave(string llave) => Guardar(ArchivoLlave, llave);
     public static string? LeerLlave() => Leer(ArchivoLlave);
     public static void BorrarLlave() => Borrar(ArchivoLlave);
 
-    public static void GuardarCsd(string clave) => Guardar(ArchivoCsd, clave);
-    public static string? LeerCsd() => Leer(ArchivoCsd);
-    public static void BorrarCsd() => Borrar(ArchivoCsd);
+    /// <summary>Guarda la contraseña del certificado de <paramref name="empresa"/>, o la general si es <c>null</c>.</summary>
+    public static void GuardarCsd(string? empresa, string clave) => Guardar(ArchivoCsd(empresa), clave);
+
+    /// <summary>Cuándo se guardó la contraseña de <paramref name="empresa"/> (la general si es <c>null</c>), o <c>null</c> si no hay.</summary>
+    public static DateTime? FechaCsd(string? empresa)
+    {
+        var ruta = ArchivoCsd(empresa);
+        if (!File.Exists(ruta))
+        {
+            return null;
+        }
+
+        return File.GetLastWriteTime(ruta);
+    }
+
+    public static void BorrarCsd(string? empresa) => File.Delete(ArchivoCsd(empresa));
+
+    /// <summary>Los mismos nombres que lee el servicio en <c>ClavesCertificado</c>.</summary>
+    private static string ArchivoCsd(string? empresa)
+    {
+        var nombre = "worker-csd.dat";
+        if (empresa is not null)
+        {
+            nombre = $"worker-csd-{empresa}.dat";
+        }
+
+        return Path.Combine(Config.Carpeta, nombre);
+    }
 
     /// <summary>Contraseña del usuario del SDK de Comercial: el servicio la necesita porque, sin sesión de usuario, no hay diálogo de ingreso.</summary>
     private static readonly string ArchivoSdk = Path.Combine(Config.Carpeta, "worker-sdk.dat");

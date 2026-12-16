@@ -55,9 +55,21 @@
                         <TextBlock Text="Escritura y timbrado" FontSize="15" FontWeight="Bold" Margin="0,6,0,0"/>
                         <CheckBox x:Name="CheckDocumentos"><TextBlock TextWrapping="Wrap" Text="Permitir crear documentos (consume folios)"/></CheckBox>
                         <CheckBox x:Name="CheckTimbrado"><TextBlock TextWrapping="Wrap" Text="Permitir timbrar y cancelar (gasta timbres, avisa al SAT)"/></CheckBox>
-                        <TextBlock Style="{StaticResource Etiqueta}" Text="Contraseña del certificado (CSD)"/>
-                        <PasswordBox x:Name="CajaCsd"/>
-                        <CheckBox x:Name="CheckCsdComercial"><TextBlock TextWrapping="Wrap" Text="Usar la contraseña que Comercial ya tiene guardada"/></CheckBox>
+
+                        <Separator Margin="0,16,0,6" Background="#D8DED2"/>
+                        <TextBlock Text="Certificado de cada empresa (CSD)" FontSize="15" FontWeight="Bold" Margin="0,6,0,0"/>
+                        <TextBlock Style="{StaticResource Etiqueta}" Text="Empresa"/>
+                        <ComboBox x:Name="ListaCsd" AutomationProperties.Name="Empresa del certificado" Padding="10,8" FontSize="13" SelectionChanged="ListaCsd_SelectionChanged"/>
+                        <TextBlock Style="{StaticResource Etiqueta}" Text="Contraseña del certificado"/>
+                        <PasswordBox x:Name="CajaCsd" AutomationProperties.Name="Contraseña del certificado"/>
+                        <TextBlock x:Name="EstadoCsd" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Suave}" Margin="0,6,0,0"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button x:Name="BotonGuardarCsd" Content="Guardar contraseña" Style="{StaticResource BotonSuave}" Padding="14,7" Click="GuardarCsd_Click"/>
+                            <Button x:Name="BotonQuitarCsd" Content="Quitar" Style="{StaticResource BotonSuave}" Padding="14,7" Margin="8,0,0,0" Click="QuitarCsd_Click"/>
+                        </StackPanel>
+                        <CheckBox x:Name="CheckCsdComercial" Click="CheckCsdComercial_Click"><TextBlock TextWrapping="Wrap" Text="En las empresas sin contraseña propia, usar la que Comercial ya tenga guardada"/></CheckBox>
+
+                        <Separator Margin="0,16,0,6" Background="#D8DED2"/>
                         <TextBlock Style="{StaticResource Etiqueta}" Text="Contraseña del usuario del SDK"/>
                         <PasswordBox x:Name="CajaClaveSdk"/>
                     </StackPanel>
@@ -77,12 +89,10 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource Rotulo}" Text="EN EJECUCIÓN"/><TextBlock x:Name="DatoTiempo" Text="—" FontSize="22" FontWeight="ExtraBold" Margin="0,4,0,0"/></StackPanel>
                         <StackPanel Grid.Column="1"><TextBlock Style="{StaticResource Rotulo}" Text="ÓRDENES HECHAS"/><TextBlock x:Name="DatoHechas" Text="0" FontSize="22" FontWeight="ExtraBold" Margin="0,4,0,0"/></StackPanel>
                         <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Rotulo}" Text="FALLIDAS"/><TextBlock x:Name="DatoFallos" Text="0" FontSize="22" FontWeight="ExtraBold" Margin="0,4,0,0"/></StackPanel>
-                        <StackPanel Grid.Column="3"><TextBlock Style="{StaticResource Rotulo}" Text="CÓDIGO DEL PANEL"/><TextBlock x:Name="DatoCodigo" Text="—" FontSize="22" FontWeight="ExtraBold" FontFamily="Consolas" Margin="0,4,0,0"/></StackPanel>
                     </Grid>
                 </Border>
 
@@ -107,7 +117,6 @@
         <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,6,0,0">
             <Button x:Name="BotonIniciar" Content="Iniciar worker" Style="{StaticResource BotonPrincipal}" Click="Iniciar_Click"/>
             <Button x:Name="BotonDetener" Content="Detener" Style="{StaticResource BotonSuave}" Margin="10,0,0,0" IsEnabled="False" Click="Detener_Click"/>
-            <Button x:Name="BotonPanel" Content="Abrir panel del worker" Style="{StaticResource BotonSuave}" Margin="10,0,0,0" Click="Panel_Click"/>
             <Button x:Name="BotonAsistente" Content="Asistente de configuración" Style="{StaticResource BotonSuave}" Margin="10,0,0,0" Click="Asistente_Click"/>
         </StackPanel>
     </Grid>

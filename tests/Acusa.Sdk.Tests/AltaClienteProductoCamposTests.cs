@@ -124,7 +124,7 @@ public class AltaClienteProductoCamposTests
 
     private sealed class ClaveFija : IProveedorClaveCertificado
     {
-        public string? ObtenerClave() => "clave-simulada";
+        public string? ObtenerClave(string empresa) => "clave-simulada";
     }
 
     private static Escenario CrearConEmpresaReal()

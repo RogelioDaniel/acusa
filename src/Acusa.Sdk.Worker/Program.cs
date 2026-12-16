@@ -116,8 +116,19 @@ if (configurado)
 {
     builder.Services.AddSingleton(opciones);
     builder.Services.AddSingleton(new PoliticaEscritura(opciones.PermitirEscritura, opciones.PermitirDocumentos, opciones.PermitirTimbrado));
-    // La contraseña del certificado nunca viaja en una orden: sale del panel (cifrada), de ACUSA_CLAVE_CERTIFICADO o, en simulación, es ficticia.
-    builder.Services.AddSingleton<IProveedorClaveCertificado>(new ClaveCertificadoProtegida(opciones.EsSimulado ? "simulado" : claveCertificado, opciones.CertificadoGuardadoEnComercial));
+    // La contraseña del certificado nunca viaja en una orden: la de cada empresa sale de C:\ProgramData\Acusa (cifrada); la general
+    // también puede venir del panel o de ACUSA_CLAVE_CERTIFICADO. En simulación es ficticia.
+    var clavesCertificado = new ClavesCertificado(carpeta: null, clavePanel: "simulado");
+    if (!opciones.EsSimulado)
+    {
+        clavesCertificado = new ClavesCertificado(
+            ConfiguracionServicio.CarpetaServidor,
+            Environment.GetEnvironmentVariable("ACUSA_CLAVE_CERTIFICADO"),
+            claveCertificado,
+            opciones.CertificadoGuardadoEnComercial);
+    }
+
+    builder.Services.AddSingleton<IProveedorClaveCertificado>(clavesCertificado);
     builder.Services.AddHttpClient<ClienteOrquestador>((sp, http) =>
     {
         var url = sp.GetRequiredService<IOptions<OpcionesOrquestador>>().Value.Url;
@@ -204,15 +215,6 @@ if (!configurado)
 }
 
 app.Run();
-
-/// <summary>Contraseña del certificado en memoria: la del panel (cifrada en disco) o <c>ACUSA_CLAVE_CERTIFICADO</c>.</summary>
-internal sealed class ClaveCertificadoProtegida(string? clave, bool claveEnComercial = false) : IProveedorClaveCertificado
-{
-    public bool ContrasenaGuardadaEnComercial { get; } = claveEnComercial;
-
-    public string? ObtenerClave() =>
-        Environment.GetEnvironmentVariable("ACUSA_CLAVE_CERTIFICADO") is { Length: > 0 } entorno ? entorno : clave;
-}
 
 /// <summary>Clave del SDK en memoria: la del panel (cifrada en disco) o la variable de entorno <c>ACUSA_CLAVE_SDK</c>. Vacía si el usuario del SDK no tiene contraseña.</summary>
 internal sealed class ClaveProtegida(string? clave) : IProveedorClave

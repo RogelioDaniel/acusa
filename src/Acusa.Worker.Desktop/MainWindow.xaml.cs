@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -46,7 +47,7 @@ public partial class MainWindow : Window
         {
             // Solo se ve el estado: ni configuración, ni secretos, ni botones de control.
             PanelConfig.IsEnabled = false;
-            BotonIniciar.IsEnabled = false; BotonDetener.IsEnabled = false; BotonPanel.IsEnabled = false; BotonAsistente.IsEnabled = false;
+            BotonIniciar.IsEnabled = false; BotonDetener.IsEnabled = false; BotonAsistente.IsEnabled = false;
             if (_menuIniciar != null) { _menuIniciar.Enabled = false; _menuDetener!.Enabled = false; }
         }
 
@@ -67,6 +68,7 @@ public partial class MainWindow : Window
         if (_soloLectura) return;   // los secretos no se cargan para quien solo mira
         var llave = Secretos.LeerLlave();
         if (!string.IsNullOrEmpty(llave)) CajaLlave.Password = llave;
+        CargarListaCsd(_config.Empresa);
     }
 
     private void GuardarConfiguracion()
@@ -85,10 +87,135 @@ public partial class MainWindow : Window
         GuardarConfiguracion();
         if (!string.IsNullOrEmpty(CajaLlave.Password)) Secretos.GuardarLlave(CajaLlave.Password);
         if (!string.IsNullOrEmpty(CajaClaveSdk.Password)) Secretos.GuardarClaveSdk(CajaClaveSdk.Password);
-        if (CheckTimbrado.IsChecked == true && CheckCsdComercial.IsChecked != true)
+        if (!string.IsNullOrEmpty(CajaCsd.Password)) GuardarCsdElegido();
+        if (CheckTimbrado.IsChecked == true && CheckCsdComercial.IsChecked != true && !HayAlgunCsd())
         {
-            if (!string.IsNullOrEmpty(CajaCsd.Password)) { _config.RecordarCsd = true; _config.Guardar(); Secretos.GuardarCsd(CajaCsd.Password); }
-            else if (Secretos.LeerCsd() is null) Linea("Aviso: el servicio no tiene la contraseña del certificado; no podrá timbrar. Escríbala y vuelva a iniciar.");
+            Linea("Aviso: ninguna empresa tiene guardada la contraseña de su certificado; el worker no podrá timbrar.");
+        }
+    }
+
+    // ------------------------------------------------------------------ certificado de cada empresa
+
+    /// <summary>Una opción de la lista: una empresa, o la contraseña general cuando <paramref name="Empresa"/> es <c>null</c>.</summary>
+    private sealed record OpcionCsd(string? Empresa, DateTime? Guardada)
+    {
+        public string Nombre => Empresa ?? "General (empresas sin contraseña propia)";
+
+        public override string ToString()
+        {
+            if (Guardada is null)
+            {
+                return Nombre;
+            }
+
+            return $"{Nombre} · guardada";
+        }
+    }
+
+    private OpcionCsd? OpcionElegida => ListaCsd.SelectedItem as OpcionCsd;
+
+    private IEnumerable<string> EmpresasConfiguradas() =>
+        _config.Empresas.Append(_config.Empresa).Where(empresa => !string.IsNullOrWhiteSpace(empresa)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
+
+    private bool HayAlgunCsd() => Secretos.FechaCsd(null) is not null || EmpresasConfiguradas().Any(empresa => Secretos.FechaCsd(empresa) is not null);
+
+    private void CargarListaCsd(string? empresaElegida)
+    {
+        var opciones = EmpresasConfiguradas().Select(empresa => new OpcionCsd(empresa, Secretos.FechaCsd(empresa))).ToList();
+        opciones.Add(new OpcionCsd(null, Secretos.FechaCsd(null)));
+        ListaCsd.ItemsSource = opciones;
+        ListaCsd.SelectedItem = opciones.FirstOrDefault(opcion => string.Equals(opcion.Empresa, empresaElegida, StringComparison.OrdinalIgnoreCase)) ?? opciones[0];
+    }
+
+    private void ListaCsd_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        // Lo escrito era para la empresa anterior: no debe guardarse en la nueva.
+        CajaCsd.Clear();
+        if (OpcionElegida is not { } opcion) return;
+        BotonQuitarCsd.IsEnabled = opcion.Guardada is not null;
+        EstadoCsd.Text = DescribirCsd(opcion);
+    }
+
+    private void CheckCsdComercial_Click(object sender, RoutedEventArgs e)
+    {
+        if (OpcionElegida is { } opcion) EstadoCsd.Text = DescribirCsd(opcion);
+    }
+
+    private string DescribirCsd(OpcionCsd opcion)
+    {
+        if (opcion.Guardada is { } fecha)
+        {
+            return $"Guardada el {fecha:dd/MM/yyyy HH:mm}. Escriba otra solo para cambiarla.";
+        }
+
+        if (opcion.Empresa is null)
+        {
+            return "Sin contraseña general: cada empresa que timbre necesita la suya.";
+        }
+
+        if (CheckCsdComercial.IsChecked == true)
+        {
+            return "Sin contraseña propia: se usa la que Comercial tenga guardada.";
+        }
+
+        if (Secretos.FechaCsd(null) is not null)
+        {
+            return "Sin contraseña propia: se usa la general, que solo sirve si es la de su certificado.";
+        }
+
+        return "Sin contraseña: esta empresa no puede timbrar.";
+    }
+
+    private void GuardarCsd_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(CajaCsd.Password))
+        {
+            MessageBox.Show("Escriba la contraseña del certificado.", "Acusa Worker", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try { GuardarCsdElegido(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            MessageBox.Show("No se pudo guardar la contraseña: " + ex.Message, "Acusa Worker", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    /// <summary>El servicio lee la contraseña en cada timbrado, así que guardarla no requiere reiniciarlo.</summary>
+    private void GuardarCsdElegido()
+    {
+        if (OpcionElegida is not { } opcion) return;
+        Secretos.GuardarCsd(opcion.Empresa, CajaCsd.Password);
+        CajaCsd.Clear();
+
+        var aviso = "Se usa desde el siguiente timbrado.";
+        if (opcion.Empresa is null && CheckCsdComercial.IsChecked == true)
+        {
+            // Con esa casilla el servicio no mira la general, y la casilla solo se lee al arrancar.
+            CheckCsdComercial.IsChecked = false;
+            GuardarConfiguracion();
+            aviso = "Detenga e inicie el worker para usarla.";
+        }
+
+        CargarListaCsd(opcion.Empresa);
+        Linea($"Contraseña del certificado guardada: {opcion.Nombre}. {aviso}");
+    }
+
+    private void QuitarCsd_Click(object sender, RoutedEventArgs e)
+    {
+        if (OpcionElegida is not { } opcion) return;
+        var respuesta = MessageBox.Show($"¿Quitar la contraseña del certificado guardada?\n\n{opcion.Nombre}", "Acusa Worker", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (respuesta != MessageBoxResult.Yes) return;
+
+        try
+        {
+            Secretos.BorrarCsd(opcion.Empresa);
+            CargarListaCsd(opcion.Empresa);
+            Linea($"Contraseña del certificado quitada: {opcion.Nombre}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show("No se pudo quitar la contraseña: " + ex.Message, "Acusa Worker", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -227,15 +354,7 @@ public partial class MainWindow : Window
         CargarConfiguracion();
     }
 
-    private void Panel_Click(object sender, RoutedEventArgs e)
-    {
-        try { Process.Start(new ProcessStartInfo("http://127.0.0.1:5095") { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show("No se pudo abrir el panel: " + ex.Message, "Acusa Worker"); }
-    }
-
     // ------------------------------------------------------------------ bitácora
-
-    private static readonly Regex Codigo = new(@"[Cc][oó]digo de acceso del panel:\s*(\S+)", RegexOptions.Compiled);
 
     /// <summary>Una línea propia del panel: va a pantalla y nunca muestra una contraseña.</summary>
     private void Linea(string texto)
@@ -251,8 +370,6 @@ public partial class MainWindow : Window
         Bitacora.Text = string.Join(Environment.NewLine, _lineas);
         Bitacora.ScrollToEnd();
 
-        var m = Codigo.Match(limpio);
-        if (m.Success) DatoCodigo.Text = m.Groups[1].Value;
         if (limpio.Contains("completada", StringComparison.OrdinalIgnoreCase) && limpio.Contains("Tarea", StringComparison.OrdinalIgnoreCase)) { _hechas++; DatoHechas.Text = _hechas.ToString(); }
         else if (limpio.Contains("fall", StringComparison.OrdinalIgnoreCase) && limpio.Contains("Tarea", StringComparison.OrdinalIgnoreCase)) { _fallos++; DatoFallos.Text = _fallos.ToString(); }
     }

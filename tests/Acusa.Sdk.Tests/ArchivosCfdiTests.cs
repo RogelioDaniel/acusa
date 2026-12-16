@@ -14,7 +14,7 @@ public class ArchivosCfdiTests
 {
     private sealed class ClaveFija : IProveedorClaveCertificado
     {
-        public string? ObtenerClave() => "secreto";
+        public string? ObtenerClave(string empresa) => "secreto";
     }
 
     private sealed class Mundo

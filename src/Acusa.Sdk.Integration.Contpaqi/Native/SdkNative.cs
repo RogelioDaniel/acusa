@@ -80,7 +80,9 @@ internal static class SdkNative
 
     // Timbrado y cancelación. Firmas del SDK:
     // fEmitirDocumento recibe el folio como double; fCancelaDocumento* actúan sobre el documento ya posicionado
-    // con fBuscarDocumento. No se declara fCancelaDocumentoAdministrativamente: cancela sin avisar al SAT.
+    // con fBuscarDocumento. Un documento de CFDI que nunca se timbró no se puede cancelar: fCancelaDocumento y
+    // fCancelaDocumentoAdministrativamente responden DocumentoSinEmitir (probado el 2026-12-13). Esta última no se declara: cancela sin
+    // avisar al SAT.
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEmitirDocumento(string concepto, string serie, double folio, string password, string archivoAdicional);
     // UUID del CFDI de un documento. Los tres primeros parámetros son de entrada y salida (StringBuilder).
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fDocumentoUUID(StringBuilder codConcepto, StringBuilder serie, double folio, StringBuilder uuid);
@@ -91,12 +93,18 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaDocumento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaDocumentoConMotivo(string motivoCancelacion, string uuidRemplaza);
 
+    // Parámetros de la empresa abierta: solo lectura.
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoParametros(string campo, StringBuilder valor, int longitud);
+
     // Recorrido de empresas: solo lectura. Funciona justo después de iniciar sesión, sin abrir ninguna empresa.
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosPrimerEmpresa(ref int idEmpresa, StringBuilder nombre, StringBuilder directorio);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteEmpresa(ref int idEmpresa, StringBuilder nombre, StringBuilder directorio);
 
     /// <summary>Código que devuelve <c>fBuscaCteProv</c> cuando no existe el registro.</summary>
     public const int NoEncontrado = 3;
+
+    /// <summary>«El documento CFD debe ser emitido para poder ser cancelado»: es de un concepto de CFDI y no está timbrado.</summary>
+    public const int DocumentoSinEmitir = 1000317;
 
     /// <summary>Mensaje del SDK para un código de error. Funciona sin haber iniciado el SDK.</summary>
     public static string Mensaje(int codigo)
