@@ -35,6 +35,12 @@ builder.Services.AddHostedService<Acusa.Orquestador.MantenerDespierto>();
 builder.Services.AddSingleton(new Acusa.Orquestador.Facturacion.DocStore(config.BaseDatos));
 builder.Services.AddSingleton<Acusa.Orquestador.Facturacion.IEjecutorOrdenes, Acusa.Orquestador.Facturacion.EjecutorCola>();
 builder.Services.AddSingleton<Acusa.Orquestador.Facturacion.FacturacionServicio>();
+builder.Services.AddSingleton<Acusa.Orquestador.PacPruebas.EspejoPacPruebas>();
+builder.Services.AddHttpClient(Acusa.Orquestador.PacPruebas.EspejoPacPruebas.NombreCliente, cliente =>
+{
+    cliente.BaseAddress = new Uri(config.PacPruebasUrl.TrimEnd('/') + "/");
+    cliente.Timeout = TimeSpan.FromSeconds(60);
+});
 builder.Services.AddHostedService<RecuperadorDeTareas>();
 
 // Primer arranque: si todavía no hay usuarios y se definió la cuenta inicial, se crea el cliente y su usuario.
@@ -730,6 +736,16 @@ public sealed class Opciones
 
     /// <summary>Tope de la espera del worker en <c>/api/worker/poll?esperar=</c>: la orden le llega al instante en lugar de a la siguiente consulta.</summary>
     public int SondeoLargoMaximoSegundos { get; set; } = 25;
+
+    public string PacPruebasUrl { get; set; } = "https://apisandbox.facturama.mx";
+
+    public string PacPruebasPortal { get; set; } = "https://dev.facturama.mx";
+
+    public string PacPruebasUsuario { get; set; } = string.Empty;
+
+    public string PacPruebasClave { get; set; } = string.Empty;
+
+    public string PacPruebasEmpresas { get; set; } = string.Empty;
 
     public string? Validar() =>
         SecretoJwt.Length < 32 ? "Orquestador:SecretoJwt debe tener al menos 32 caracteres (defínalo por variable de entorno o user-secrets)."

@@ -13,6 +13,9 @@
 
 ## Sin publicar
 
+- PAC de pruebas: en las empresas de `Orquestador__PacPruebasEmpresas`, Central repite en el sandbox de Facturama cada timbrado y
+  cancelación por `id` (facturas, notas de crédito, sustituciones y pagos) y lo informa en `pacPruebas`. Ver `deploy/nube/LEEME.md`.
+
 - Errores con un solo campo de texto: `{ codigo, detalles, idCorrelacion }`. Se quita `mensaje`; su texto va en `detalles`.
 - El máximo de documentos por lote se configura en el portal (Configuración); 500 por omisión.
 - El límite de crédito del cliente se guarda siempre en 0; `limiteCredito` deja de aceptarse.

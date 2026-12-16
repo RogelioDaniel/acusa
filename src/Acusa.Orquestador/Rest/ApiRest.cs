@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Acusa.Contrato;
 using Acusa.Orquestador.Facturacion;
+using Acusa.Orquestador.PacPruebas;
 
 namespace Acusa.Orquestador.Rest;
 
@@ -22,6 +23,8 @@ public static partial class ApiRest
     private const string AmbienteProduccion = "produccion";
     private const string PrefijoUuidDePruebas = "00000000-";
     private const string CertificadoSatDePruebas = "NoCertificadoSAT=\"00000000000000000000\"";
+
+    private static readonly JsonSerializerOptions OpcionesDeRespuesta = new(JsonSerializerDefaults.Web);
 
     private static readonly string[] CamposDireccion = ["calle", "numeroExterior", "numeroInterior", "colonia", "codigoPostal", "municipio", "ciudad", "estado", "pais"];
 
@@ -1029,19 +1032,29 @@ public static partial class ApiRest
             xml = null;
         }
 
-        return Results.Json(new
+        var respuesta = JsonSerializer.SerializeToNode(
+            new
+            {
+                id = contexto.Recurso!.Id,
+                tareaId = emision.TareaId,
+                documento.Concepto,
+                documento.Serie,
+                documento.Folio,
+                uuid,
+                estado = "timbrada",
+                ambiente = AmbienteDelTimbrado(uuid, xml),
+                xml,
+                resultado = emision.Datos,
+            },
+            OpcionesDeRespuesta)!.AsObject();
+        var espejo = contexto.Http.RequestServices.GetRequiredService<EspejoPacPruebas>();
+        var pacPruebas = await espejo.TimbrarAsync(contexto.Quien.ClienteId, contexto.Recurso.Empresa, contexto.Recurso.Id, uuid, xml, contexto.Cancelacion);
+        if (pacPruebas is not null)
         {
-            id = contexto.Recurso!.Id,
-            tareaId = emision.TareaId,
-            documento.Concepto,
-            documento.Serie,
-            documento.Folio,
-            uuid,
-            estado = "timbrada",
-            ambiente = AmbienteDelTimbrado(uuid, xml),
-            xml,
-            resultado = emision.Datos,
-        });
+            respuesta["pacPruebas"] = JsonSerializer.SerializeToNode(espejo.Datos(pacPruebas), OpcionesDeRespuesta);
+        }
+
+        return Results.Json(respuesta);
     }
 
     private static string AmbienteDelTimbrado(string uuid, string? xml)
@@ -1059,20 +1072,47 @@ public static partial class ApiRest
         return AmbienteProduccion;
     }
 
-    private static Task<IResult> CancelarAsync(Contexto contexto)
+    private static async Task<IResult> CancelarAsync(Contexto contexto)
     {
         var documento = Documento(contexto.Recurso!);
         var cuerpo = contexto.Cuerpo!;
         var errores = new List<string>();
         var motivo = ValidarCancelacion(cuerpo, errores, string.Empty);
-        return Orden(contexto, Operaciones.DocumentoCancelar, new
+        if (errores.Count > 0)
         {
-            concepto = documento.Concepto,
-            serie = documento.Serie,
-            folio = documento.Folio,
-            motivo,
-            uuidSustituto = UuidSustituto(cuerpo),
-        }, 200, errores);
+            return Errores.Validacion(errores);
+        }
+
+        var cancelacion = await contexto.Ejecutar(
+            Operaciones.DocumentoCancelar,
+            new
+            {
+                concepto = documento.Concepto,
+                serie = documento.Serie,
+                folio = documento.Folio,
+                motivo,
+                uuidSustituto = UuidSustituto(cuerpo),
+            },
+            contexto.Llave);
+        if (!cancelacion.Ok)
+        {
+            return Responder(contexto, cancelacion, 200, contexto.Recurso!.Id);
+        }
+
+        var espejo = contexto.Http.RequestServices.GetRequiredService<EspejoPacPruebas>();
+        var pacPruebas = await espejo.CancelarAsync(contexto.Quien.ClienteId, contexto.Recurso!.Empresa, contexto.Recurso.Id, motivo!, UuidSustituto(cuerpo), contexto.Cancelacion);
+        if (pacPruebas is null)
+        {
+            return Responder(contexto, cancelacion, 200, contexto.Recurso.Id);
+        }
+
+        return Results.Json(new
+        {
+            id = contexto.Recurso.Id,
+            tareaId = cancelacion.TareaId,
+            resultado = SinCorreo(cancelacion.Datos),
+            pacPruebas = espejo.Datos(pacPruebas),
+        });
     }
 
     private static async Task<IResult> ArchivoAsync(Contexto contexto, string formato)

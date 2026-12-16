@@ -66,7 +66,68 @@ public sealed class Almacen
                 clave TEXT NOT NULL, creado TEXT NOT NULL);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_recursos ON recursos (cliente_id, tipo, empresa, clave);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_tareas_activas ON tareas (cliente_id, huella) WHERE llave IS NULL AND huella IS NOT NULL AND estado IN (0, 1);
+            CREATE TABLE IF NOT EXISTS pac_pruebas (
+                cliente_id TEXT NOT NULL, recurso_id INTEGER NOT NULL, empresa TEXT NOT NULL, uuid_origen TEXT NOT NULL COLLATE NOCASE,
+                id_pac TEXT, uuid_pac TEXT, estado TEXT NOT NULL, detalle TEXT, actualizado TEXT NOT NULL, PRIMARY KEY (cliente_id, recurso_id));
+            CREATE INDEX IF NOT EXISTS ix_pac_pruebas_uuid ON pac_pruebas (cliente_id, uuid_origen);
             """);
+    }
+
+    // ---- PAC de pruebas --------------------------------------------------------------------
+
+    public void GuardarPacPruebas(string clienteId, Acusa.Orquestador.PacPruebas.RegistroPacPruebas registro) =>
+        Ejecutar(
+            """
+            INSERT INTO pac_pruebas (cliente_id, recurso_id, empresa, uuid_origen, id_pac, uuid_pac, estado, detalle, actualizado)
+            VALUES ($cliente, $recurso, $empresa, $uuidOrigen, $idPac, $uuidPac, $estado, $detalle, $actualizado)
+            ON CONFLICT(cliente_id, recurso_id) DO UPDATE SET empresa=excluded.empresa, uuid_origen=excluded.uuid_origen, id_pac=excluded.id_pac,
+                uuid_pac=excluded.uuid_pac, estado=excluded.estado, detalle=excluded.detalle, actualizado=excluded.actualizado
+            """,
+            ("$cliente", clienteId), ("$recurso", registro.RecursoId), ("$empresa", registro.Empresa), ("$uuidOrigen", registro.UuidOrigen),
+            ("$idPac", registro.IdPac), ("$uuidPac", registro.UuidPac), ("$estado", registro.Estado), ("$detalle", registro.Detalle), ("$actualizado", registro.Actualizado));
+
+    public Acusa.Orquestador.PacPruebas.RegistroPacPruebas? PacPruebasDelRecurso(string clienteId, long recursoId)
+    {
+        using var conexion = Abrir();
+        using var comando = Comando(
+            conexion,
+            "SELECT recurso_id, empresa, uuid_origen, id_pac, uuid_pac, estado, detalle, actualizado FROM pac_pruebas WHERE cliente_id=$cliente AND recurso_id=$recurso",
+            ("$cliente", clienteId), ("$recurso", recursoId));
+        using var lector = comando.ExecuteReader();
+        if (!lector.Read())
+        {
+            return null;
+        }
+
+        return new Acusa.Orquestador.PacPruebas.RegistroPacPruebas(
+            lector.GetInt64(0),
+            lector.GetString(1),
+            lector.GetString(2),
+            TextoOpcional(lector, 3),
+            TextoOpcional(lector, 4),
+            lector.GetString(5),
+            TextoOpcional(lector, 6),
+            lector.GetString(7));
+    }
+
+    public string? UuidEnPacPruebas(string clienteId, string uuidOrigen)
+    {
+        using var conexion = Abrir();
+        using var comando = Comando(
+            conexion,
+            "SELECT uuid_pac FROM pac_pruebas WHERE cliente_id=$cliente AND uuid_origen=$uuid AND uuid_pac IS NOT NULL ORDER BY actualizado DESC LIMIT 1",
+            ("$cliente", clienteId), ("$uuid", uuidOrigen));
+        return comando.ExecuteScalar() as string;
+    }
+
+    private static string? TextoOpcional(SqliteDataReader lector, int columna)
+    {
+        if (lector.IsDBNull(columna))
+        {
+            return null;
+        }
+
+        return lector.GetString(columna);
     }
 
     // ---- Versiones del worker --------------------------------------------------------------
