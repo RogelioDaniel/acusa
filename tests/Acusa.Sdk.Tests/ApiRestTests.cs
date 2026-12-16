@@ -153,6 +153,11 @@ public sealed class ApiRestTests : IDisposable
                 return new ResultadoOrden(false, null, "Ya existe el cliente EXISTE.", null, false, tareaId);
             }
 
+            if (tipo is Operaciones.ClientesLeer or Operaciones.ProductosLeer)
+            {
+                return Correcto(PaginaDelCatalogo(datos), tareaId);
+            }
+
             if (tipo == Operaciones.ProductoLeer)
             {
                 return Correcto(JsonSerializer.SerializeToElement(new { codigo = datos.GetProperty("codigo").GetString(), precio1 = 25 }), tareaId);
@@ -192,6 +197,19 @@ public sealed class ApiRestTests : IDisposable
         }
 
         private static ResultadoOrden Correcto(JsonElement datos, string tareaId) => new(true, datos, null, null, false, tareaId);
+
+        private static readonly string[] CodigosDelCatalogo = ["CLI1", "CLI2", "CLI3"];
+
+        private static JsonElement PaginaDelCatalogo(JsonElement datos)
+        {
+            var pagina = datos.GetProperty("pagina").GetInt32();
+            var porPagina = datos.GetProperty("porPagina").GetInt32();
+            var elementos = CodigosDelCatalogo
+                .Skip((pagina - 1) * porPagina)
+                .Take(porPagina)
+                .Select(codigo => new { codigo, razonSocial = $"Cliente {codigo}", tipo = 1, email = $"{codigo}@ejemplo.com" });
+            return JsonSerializer.SerializeToElement(new { pagina, porPagina, total = CodigosDelCatalogo.Length, elementos });
+        }
 
         private JsonObject AgregarDireccion(JsonObject direccion)
         {
@@ -502,6 +520,93 @@ public sealed class ApiRestTests : IDisposable
         var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/clientes/buscar?codigo=CLI1");
 
         Assert.Equal(id, respuesta.GetProperty("id").GetInt64());
+    }
+
+    [Fact]
+    public async Task ListarClientes_SinParametros_PidePrimeraPaginaDeCien()
+    {
+        await _http.GetAsync($"/api/empresas/{Empresa1}/clientes/listar");
+
+        var orden = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.ClientesLeer);
+        Assert.Equal(1, orden.Payload.GetProperty("pagina").GetInt32());
+        Assert.Equal(PaginasDeCatalogo.PorPaginaPorOmision, orden.Payload.GetProperty("porPagina").GetInt32());
+    }
+
+    [Fact]
+    public async Task ListarClientes_ClienteYaCreado_TraeElMismoIdQueAlCrearlo()
+    {
+        var id = await CrearClienteAsync();
+
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/clientes/listar");
+
+        var primero = respuesta.GetProperty("elementos")[0];
+        Assert.Equal("CLI1", primero.GetProperty("codigo").GetString());
+        Assert.Equal(id, primero.GetProperty("id").GetInt64());
+    }
+
+    [Fact]
+    public async Task ListarClientes_ClienteNuevo_SuIdSirveParaConsultarlo()
+    {
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/clientes/listar");
+        var id = respuesta.GetProperty("elementos")[2].GetProperty("id").GetInt64();
+
+        await _http.GetAsync($"/api/clientes/{id}/consultar");
+
+        var consulta = Assert.Single(_worker.Ordenes, orden => orden.Tipo == Operaciones.ClienteLeer);
+        Assert.Equal("CLI3", consulta.Payload.GetProperty("codigo").GetString());
+    }
+
+    [Fact]
+    public async Task ListarClientes_SegundaPaginaDeDos_TraeElTercerClienteYElTotal()
+    {
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/clientes/listar?pagina=2&porPagina=2");
+
+        Assert.Equal(2, respuesta.GetProperty("pagina").GetInt32());
+        Assert.Equal(3, respuesta.GetProperty("total").GetInt32());
+        Assert.Equal(2, respuesta.GetProperty("totalPaginas").GetInt32());
+        Assert.Equal("CLI3", Assert.Single(respuesta.GetProperty("elementos").EnumerateArray()).GetProperty("codigo").GetString());
+    }
+
+    [Fact]
+    public async Task ListarClientes_ConCorreo_NoLoDevuelve()
+    {
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/clientes/listar");
+
+        Assert.All(respuesta.GetProperty("elementos").EnumerateArray(), elemento => Assert.False(elemento.TryGetProperty("email", out _)));
+    }
+
+    [Fact]
+    public async Task ListarProductos_PideLaOperacionDeProductos_ConIdsDeProducto()
+    {
+        var respuesta = await _http.GetFromJsonAsync<JsonElement>($"/api/empresas/{Empresa1}/productos/listar?porPagina=3");
+        var id = respuesta.GetProperty("elementos")[0].GetProperty("id").GetInt64();
+
+        var consulta = await _http.GetAsync($"/api/productos/{id}/consultar");
+
+        Assert.Contains(_worker.Ordenes, orden => orden.Tipo == Operaciones.ProductosLeer);
+        Assert.Equal(HttpStatusCode.OK, consulta.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("pagina=0")]
+    [InlineData("porPagina=501")]
+    [InlineData("porPagina=diez")]
+    public async Task ListarProductos_PaginaFueraDeRango_Responde422SinMandarOrden(string consulta)
+    {
+        var respuesta = await _http.GetAsync($"/api/empresas/{Empresa1}/productos/listar?{consulta}");
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, respuesta.StatusCode);
+        Assert.DoesNotContain(_worker.Ordenes, orden => orden.Tipo == Operaciones.ProductosLeer);
+    }
+
+    [Fact]
+    public async Task ListarClientes_WorkerSinRespuesta_Responde202ConLaTarea()
+    {
+        _worker.TiposSinRespuesta.Add(Operaciones.ClientesLeer);
+
+        var respuesta = await _http.GetAsync($"/api/empresas/{Empresa1}/clientes/listar");
+
+        Assert.Equal(HttpStatusCode.Accepted, respuesta.StatusCode);
     }
 
     [Fact]

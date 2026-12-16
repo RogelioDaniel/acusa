@@ -15,6 +15,12 @@ public sealed class ProductoGatewayEnMemoria(IEnumerable<string>? unidades = nul
     public Task<Producto?> BuscarAsync(string codigo, CancellationToken ct) =>
         Task.FromResult(_productos.TryGetValue(codigo, out var p) ? p : null);
 
+    public Task<PaginaDeCatalogo<Producto>> ListarAsync(int pagina, int porPagina, CancellationToken ct)
+    {
+        var productos = _productos.Values.OrderBy(producto => producto.Codigo, StringComparer.Ordinal).ToList();
+        return Task.FromResult(PaginaDeCatalogo<Producto>.De(productos, pagina, porPagina));
+    }
+
     public Task<ResultadoCrearProducto> CrearAsync(NuevoProducto producto, CancellationToken ct)
     {
         if (!_unidades.Contains(producto.UnidadBase))

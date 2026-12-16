@@ -16,6 +16,9 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
     private const int MonedaPesos = 1;
     private const string FechaConFormatoIncorrecto = "La fecha debe venir como año-mes-día, por ejemplo 2026-11-09.";
 
+    private static readonly string MensajePaginaInvalida =
+        $"La página va de 1 a {PaginasDeCatalogo.PaginaMaxima} y porPagina de 1 a {PaginasDeCatalogo.PorPaginaMaximo}.";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
@@ -31,6 +34,8 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
                 Operaciones.ClienteLeer => await LeerClienteAsync(tarea.Payload, ct),
                 Operaciones.ClienteCrear => await CrearClienteAsync(tarea.Payload, ct),
                 Operaciones.ProductoLeer => await LeerProductoAsync(tarea.Payload, ct),
+                Operaciones.ClientesLeer => await ListarClientesAsync(tarea.Payload, ct),
+                Operaciones.ProductosLeer => await ListarProductosAsync(tarea.Payload, ct),
                 Operaciones.ProductoCrear => await CrearProductoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoLeer => await LeerDocumentoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoCrear => await CrearDocumentoAsync(tarea.Payload, ct),
@@ -69,6 +74,39 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
     {
         var codigo = Texto(p, "codigo");
         return await clientes.ObtenerAsync(codigo, ct) is { } c ? Ok(c) : Falla($"No existe el cliente {codigo}.");
+    }
+
+    private async Task<ResultadoTarea> ListarClientesAsync(JsonElement p, CancellationToken ct)
+    {
+        if (PaginaPedida(p) is not { } pedida)
+        {
+            return Falla(MensajePaginaInvalida);
+        }
+
+        return Ok(await clientes.ListarAsync(pedida.Pagina, pedida.PorPagina, ct));
+    }
+
+    private async Task<ResultadoTarea> ListarProductosAsync(JsonElement p, CancellationToken ct)
+    {
+        if (PaginaPedida(p) is not { } pedida)
+        {
+            return Falla(MensajePaginaInvalida);
+        }
+
+        return Ok(await productos.ListarAsync(pedida.Pagina, pedida.PorPagina, ct));
+    }
+
+    /// <summary>Página y tamaño pedidos; sin valor, la primera página de <see cref="PaginasDeCatalogo.PorPaginaPorOmision"/>.</summary>
+    private static (int Pagina, int PorPagina)? PaginaPedida(JsonElement p)
+    {
+        var pagina = EnteroOpcional(p, "pagina") ?? 1;
+        var porPagina = EnteroOpcional(p, "porPagina") ?? PaginasDeCatalogo.PorPaginaPorOmision;
+        if (pagina is < 1 or > PaginasDeCatalogo.PaginaMaxima || porPagina is < 1 or > PaginasDeCatalogo.PorPaginaMaximo)
+        {
+            return null;
+        }
+
+        return (pagina, porPagina);
     }
 
     private async Task<ResultadoTarea> CrearClienteAsync(JsonElement p, CancellationToken ct)

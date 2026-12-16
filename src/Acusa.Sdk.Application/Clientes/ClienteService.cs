@@ -14,6 +14,14 @@ public sealed class ClienteService(IClienteGateway gateway, ISesionSdk sesion, P
         return gateway.BuscarAsync(PoliticaEscritura.NormalizarCodigo(codigo), ct);
     }
 
+    /// <summary>Una página del catálogo. El ejecutor ya validó la página y su tamaño.</summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public Task<PaginaDeCatalogo<Cliente>> ListarAsync(int pagina, int porPagina, CancellationToken ct)
+    {
+        ExigirSesion();
+        return gateway.ListarAsync(pagina, porPagina, ct);
+    }
+
     /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
     public async Task<ResultadoCrear> CrearAsync(NuevoCliente solicitud, CancellationToken ct)
     {

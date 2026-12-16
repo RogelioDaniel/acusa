@@ -75,6 +75,8 @@ public static partial class ApiRest
         RutaDeEmpresa(porEmpresa, "GET", "/clientes/buscar", false, BuscarClienteAsync);
         RutaDeEmpresa(porEmpresa, "POST", "/productos/crear", true, CrearProductoAsync);
         RutaDeEmpresa(porEmpresa, "GET", "/productos/buscar", false, BuscarProductoAsync);
+        RutaDeEmpresa(porEmpresa, "GET", "/clientes/listar", false, ListarClientesAsync);
+        RutaDeEmpresa(porEmpresa, "GET", "/productos/listar", false, ListarProductosAsync);
         RutaDeEmpresa(porEmpresa, "POST", "/documentos/crear", true, CrearDocumentoAsync);
         RutaDeEmpresa(porEmpresa, "GET", "/documentos/buscar", false, BuscarDocumentoAsync);
         MapearAbonos(porEmpresa);
@@ -342,6 +344,89 @@ public static partial class ApiRest
 
     private static Task<IResult> BuscarProductoAsync(Contexto contexto) =>
         BuscarPorCodigoAsync(contexto, TipoProducto, Operaciones.ProductoLeer);
+
+    private static Task<IResult> ListarClientesAsync(Contexto contexto) =>
+        ListarCatalogoAsync(contexto, TipoCliente, Operaciones.ClientesLeer);
+
+    private static Task<IResult> ListarProductosAsync(Contexto contexto) =>
+        ListarCatalogoAsync(contexto, TipoProducto, Operaciones.ProductosLeer);
+
+    /// <summary>
+    /// Pide al worker una página del catálogo y le pone a cada elemento el mismo id que devuelve buscar, para usarlo en las
+    /// demás rutas. Si el worker tarda más de la espera, responde 202 como las demás lecturas.
+    /// </summary>
+    private static async Task<IResult> ListarCatalogoAsync(Contexto contexto, string tipo, string operacion)
+    {
+        var errores = new List<string>();
+        var pagina = EnteroDeConsulta(contexto, "pagina", 1, PaginasDeCatalogo.PaginaMaxima, 1, errores);
+        var porPagina = EnteroDeConsulta(contexto, "porPagina", 1, PaginasDeCatalogo.PorPaginaMaximo, PaginasDeCatalogo.PorPaginaPorOmision, errores);
+        if (errores.Count > 0)
+        {
+            return Errores.Validacion(errores);
+        }
+
+        var resultado = await contexto.Ejecutar(operacion, new { pagina, porPagina }, null);
+        if (!resultado.Ok || resultado.Datos is not { } datos)
+        {
+            return Responder(contexto, resultado);
+        }
+
+        return Results.Json(PaginaConIds(contexto, tipo, resultado.TareaId, datos));
+    }
+
+    private static int EnteroDeConsulta(Contexto contexto, string nombre, int minimo, int maximo, int porOmision, List<string> errores)
+    {
+        var texto = contexto.Consulta(nombre);
+        if (texto.Length == 0)
+        {
+            return porOmision;
+        }
+
+        if (!int.TryParse(texto, NumberStyles.None, CultureInfo.InvariantCulture, out var valor) || valor < minimo || valor > maximo)
+        {
+            errores.Add($"El parámetro {nombre} debe ser un número entero de {minimo} a {maximo}");
+            return porOmision;
+        }
+
+        return valor;
+    }
+
+    private static JsonObject PaginaConIds(Contexto contexto, string tipo, string? tareaId, JsonElement datos)
+    {
+        var elementos = datos.GetProperty("elementos").EnumerateArray().ToList();
+        var codigos = elementos.Select(CodigoDe).ToList();
+        var ids = contexto.Almacen.RegistrarRecursos(contexto.Quien.ClienteId, tipo, contexto.Empresa, codigos);
+        var conIds = new JsonArray();
+        foreach (var elemento in elementos)
+        {
+            var conId = new JsonObject { ["id"] = ids[CodigoDe(elemento)] };
+            foreach (var campo in elemento.EnumerateObject())
+            {
+                if (campo.NameEquals("email"))
+                {
+                    continue;
+                }
+
+                conId[campo.Name] = JsonNode.Parse(campo.Value.GetRawText());
+            }
+
+            conIds.Add(conId);
+        }
+
+        var total = datos.GetProperty("total").GetInt32();
+        var porPagina = datos.GetProperty("porPagina").GetInt32();
+        return new JsonObject
+        {
+            ["tareaId"] = tareaId,
+            ["pagina"] = datos.GetProperty("pagina").GetInt32(),
+            ["porPagina"] = porPagina,
+            ["total"] = total,
+            ["totalPaginas"] = (total + porPagina - 1) / porPagina,
+            ["elementos"] = conIds,
+        };
+    }
+
+    private static string CodigoDe(JsonElement elemento) => elemento.GetProperty("codigo").GetString() ?? string.Empty;
 
     private static async Task<IResult> BuscarPorCodigoAsync(Contexto contexto, string tipo, string operacion)
     {

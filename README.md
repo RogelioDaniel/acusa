@@ -40,9 +40,9 @@ Acusa; el resto de las operaciones usan ese `id` sin repetir la empresa.
 | Recurso | Rutas |
 |---|---|
 | Empresas | `GET /api/empresas/listar` |
-| Clientes | `POST /api/empresas/{empresaId}/clientes/crear`, `GET …/clientes/buscar?codigo=`, `GET /api/clientes/{id}/consultar`, `PATCH /api/clientes/{id}/actualizar` |
+| Clientes | `POST /api/empresas/{empresaId}/clientes/crear`, `GET …/clientes/buscar?codigo=`, `GET …/clientes/listar?pagina=&porPagina=`, `GET /api/clientes/{id}/consultar`, `PATCH /api/clientes/{id}/actualizar` |
 | Direcciones | `GET /api/clientes/{id}/direcciones/consultar`, `POST …/direcciones/crear`, `PATCH …/direcciones/actualizar` (`tipoDireccion` 0 fiscal, 1 envío) |
-| Productos | `POST /api/empresas/{empresaId}/productos/crear`, `GET …/productos/buscar?codigo=`, `GET /api/productos/{id}/consultar`, `PATCH /api/productos/{id}/actualizar` |
+| Productos | `POST /api/empresas/{empresaId}/productos/crear`, `GET …/productos/buscar?codigo=`, `GET …/productos/listar?pagina=&porPagina=`, `GET /api/productos/{id}/consultar`, `PATCH /api/productos/{id}/actualizar` |
 | Documentos | `POST /api/empresas/{empresaId}/documentos/crear`, `GET …/documentos/buscar`, `GET /api/documentos/{id}/consultar` |
 | Timbrado y cancelación | `POST /api/documentos/{id}/timbrar`, `POST /api/documentos/{id}/cancelar`, `POST /api/documentos/timbrar` y `/cancelar` (varios) |
 | Archivos | `GET /api/documentos/{id}/descargar-xml`, `…/descargar-pdf` |
@@ -55,7 +55,8 @@ inmediato con una tarea por documento. Con la
 cabecera `Idempotency-Key`, repetir una escritura no la duplica. Todo error responde con el mismo cuerpo,
 `{ "codigo", "mensaje", "detalles": [ … ], "idCorrelacion" }`; el identificador también viaja en la cabecera `X-Correlation-Id`.
 
-Los impuestos de cada movimiento son `ivaPorcentaje`, `retencionIvaPorcentaje` e `iepsPorcentaje`. `usoCfdi` y `regimenFiscal` son
+Los impuestos de cada movimiento son `ivaPorcentaje`, `retencionIvaPorcentaje` e `iepsPorcentaje`. El `0` es tasa 0; si no se envía
+uno, Comercial aplica el de su configuración (normalmente IVA 16). El IEPS y la retención requieren estar activos en el concepto. `usoCfdi` y `regimenFiscal` son
 obligatorios al crear un documento.
 
 ## Despliegue
@@ -71,7 +72,7 @@ del worker y las empresas. La configuración y los secretos cifrados quedan en `
 
 ## Seguridad
 
-- La contraseña del certificado (CSD) y la del SDK nunca viajan en una petición: viven cifradas (DPAPI de la máquina) en el servidor.
+- La contraseña del certificado (CSD) de cada empresa y la del SDK nunca viajan en una petición: viven cifradas (DPAPI de la máquina) en el servidor.
 - Las llaves se guardan con hash en Central y se muestran una sola vez.
 - En una empresa de pruebas, el worker exige que los códigos y la referencia empiecen con `PRUEBA`. La escritura y el timbrado se
   habilitan por empresa.

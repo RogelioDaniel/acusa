@@ -210,6 +210,81 @@
         }
       }
     },
+    "/api/empresas/{empresaId}/clientes/listar": {
+      "get": {
+        "tags": [
+          "Clientes"
+        ],
+        "summary": "Listar clientes",
+        "description": "Todos los clientes de la empresa por páginas, en el orden de CONTPAQi Comercial: tipo cliente (1) y cliente-proveedor (2); los proveedores no se incluyen. Cada elemento trae el mismo `id` que devuelve buscar, para usarlo en las demás rutas. `total` cuenta todos los elementos y `totalPaginas` las páginas de ese tamaño; una página después de la última llega vacía. Si responde 202, repita la petición o consulte la tarea.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/empresa"
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "required": false,
+            "description": "Número de página; la primera es 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          },
+          {
+            "name": "porPagina",
+            "in": "query",
+            "required": false,
+            "description": "Elementos por página, de 1 a 500.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Correcto.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "tareaId": "0e5acca27e5e456eb81ab602b03bd319",
+                  "pagina": 1,
+                  "porPagina": 100,
+                  "total": 1,
+                  "totalPaginas": 1,
+                  "elementos": [
+                    {
+                      "id": 12,
+                      "codigo": "CLI0001",
+                      "razonSocial": "Cliente Ejemplo SA de CV",
+                      "rfc": "XAXX010101000",
+                      "fechaAlta": "11/26/2026 00:00:00:000",
+                      "tipo": 1,
+                      "idMoneda": 1,
+                      "listaPrecios": 1,
+                      "estatus": 1,
+                      "regimenFiscal": "601",
+                      "usoCfdi": "G03"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "$ref": "#/components/responses/EnCurso"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/clientes/{id}/consultar": {
       "get": {
         "tags": [
@@ -623,6 +698,79 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/empresas/{empresaId}/productos/listar": {
+      "get": {
+        "tags": [
+          "Productos"
+        ],
+        "summary": "Listar productos",
+        "description": "Todos los productos, paquetes y servicios de la empresa por páginas, en el orden de CONTPAQi Comercial. Cada elemento trae el mismo `id` que devuelve buscar, para usarlo en las demás rutas. `total` cuenta todos los elementos y `totalPaginas` las páginas de ese tamaño; una página después de la última llega vacía. Si responde 202, repita la petición o consulte la tarea.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/empresa"
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "required": false,
+            "description": "Número de página; la primera es 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1
+            }
+          },
+          {
+            "name": "porPagina",
+            "in": "query",
+            "required": false,
+            "description": "Elementos por página, de 1 a 500.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Correcto.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "tareaId": "0e5acca27e5e456eb81ab602b03bd319",
+                  "pagina": 1,
+                  "porPagina": 100,
+                  "total": 1,
+                  "totalPaginas": 1,
+                  "elementos": [
+                    {
+                      "id": 15,
+                      "codigo": "SERV0001",
+                      "nombre": "Renta de servidor",
+                      "descripcion": null,
+                      "tipo": 3,
+                      "estatus": 1,
+                      "precio1": 2000,
+                      "unidadBase": null,
+                      "claveSat": "81112200"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "$ref": "#/components/responses/EnCurso"
           },
           "422": {
             "$ref": "#/components/responses/Error"
@@ -1927,13 +2075,16 @@
             "type": "string"
           },
           "ivaPorcentaje": {
-            "type": "number"
+            "type": "number",
+            "description": "0 es tasa 0. Si se omite, se aplica el de CONTPAQi Comercial, normalmente 16."
           },
           "retencionIvaPorcentaje": {
-            "type": "number"
+            "type": "number",
+            "description": "Requiere que el concepto tenga activa la retención de IVA; si no, responde 422."
           },
           "iepsPorcentaje": {
-            "type": "number"
+            "type": "number",
+            "description": "Requiere que el concepto tenga activo el IEPS; si no, responde 422."
           }
         }
       },

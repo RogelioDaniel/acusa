@@ -9,6 +9,9 @@ namespace Acusa.Sdk.Integration.Contpaqi;
 /// <summary>Clientes sobre el SDK real. Busca, crea y actualiza campos con valor; no borra.</summary>
 public sealed class ClienteGatewayContpaqi(SesionContpaqi sesion, OpcionesContpaqi opciones, TrazaSdk traza) : IClienteGateway
 {
+    private const int TipoCliente = 1;
+    private const int TipoClienteProveedor = 2;
+
     public Task<Cliente?> BuscarAsync(string codigo, CancellationToken ct) =>
         sesion.EjecutarAsync(() => Buscar(codigo));
 
@@ -28,19 +31,60 @@ public sealed class ClienteGatewayContpaqi(SesionContpaqi sesion, OpcionesContpa
             throw new InvalidOperationException($"fBuscaCteProv = {r}: {SdkNative.Mensaje(r)}");
         }
 
-        var rfc = Leer("CRFC");
+        return ClienteActual(Leer);
+    }
+
+    public Task<PaginaDeCatalogo<Cliente>> ListarAsync(int pagina, int porPagina, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => Listar(pagina, porPagina));
+
+    /// <summary>Recorre admClientes con fPosPrimerCteProv y fPosSiguienteCteProv; deja fuera a los proveedores.</summary>
+    private PaginaDeCatalogo<Cliente> Listar(int pagina, int porPagina)
+    {
+        var resultado = new PaginaDeCatalogo<Cliente>(pagina, porPagina, 0, []);
+        traza.Llamar(
+            $"recorrer clientes, página {pagina} de {porPagina} (fPosPrimerCteProv/fPosSiguienteCteProv)",
+            () =>
+            {
+                resultado = RecorridoDeCatalogo.Pagina(
+                    pagina,
+                    porPagina,
+                    SdkNative.fPosPrimerCteProv,
+                    SdkNative.fPosSiguienteCteProv,
+                    () => Entero(LeerSinTraza("CIDCLIENTEPROVEEDOR")),
+                    () => Entero(LeerSinTraza("CTIPOCLIENTE")) is TipoCliente or TipoClienteProveedor,
+                    () => ClienteActual(LeerSinTraza));
+                return 0;
+            },
+            valor: () => $"{resultado.Elementos.Count} de {resultado.Total} clientes");
+        return resultado;
+    }
+
+    private static Cliente ClienteActual(Func<string, string> leer)
+    {
+        var rfc = leer("CRFC");
         return new Cliente(
-            Codigo: Leer("CCODIGOCLIENTE"),
-            RazonSocial: Leer("CRAZONSOCIAL"),
+            Codigo: leer("CCODIGOCLIENTE"),
+            RazonSocial: leer("CRAZONSOCIAL"),
             Rfc: string.IsNullOrWhiteSpace(rfc) ? null : rfc,
-            FechaAlta: Leer("CFECHAALTA"),
-            Tipo: Entero(Leer("CTIPOCLIENTE")),
-            IdMoneda: Entero(Leer("CIDMONEDA")),
-            ListaPrecios: Entero(Leer("CLISTAPRECIOCLIENTE")),
-            Estatus: Entero(Leer("CESTATUS")),
-            RegimenFiscal: Opcional(Leer("CREGIMFISC")),
-            UsoCfdi: Opcional(Leer("CUSOCFDI")),
-            Email: Opcional(Leer("CEMAIL1")));
+            FechaAlta: leer("CFECHAALTA"),
+            Tipo: Entero(leer("CTIPOCLIENTE")),
+            IdMoneda: Entero(leer("CIDMONEDA")),
+            ListaPrecios: Entero(leer("CLISTAPRECIOCLIENTE")),
+            Estatus: Entero(leer("CESTATUS")),
+            RegimenFiscal: Opcional(leer("CREGIMFISC")),
+            UsoCfdi: Opcional(leer("CUSOCFDI")),
+            Email: Opcional(leer("CEMAIL1")));
+    }
+
+    private static string LeerSinTraza(string campo)
+    {
+        var valor = new StringBuilder(512);
+        if (SdkNative.fLeeDatoCteProv(campo, valor, valor.Capacity) != 0)
+        {
+            return string.Empty;
+        }
+
+        return valor.ToString().Trim();
     }
 
     public Task<Direccion?> BuscarDireccionAsync(string codigoCliente, int tipo, CancellationToken ct) =>

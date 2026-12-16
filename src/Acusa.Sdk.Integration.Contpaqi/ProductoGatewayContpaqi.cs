@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Acusa.Sdk.Application;
 using Acusa.Sdk.Application.Clientes;
 using Acusa.Sdk.Application.Productos;
 using Acusa.Sdk.Integration.Contpaqi.Native;
@@ -7,7 +8,7 @@ using Acusa.Sdk.Integration.Contpaqi.Native;
 namespace Acusa.Sdk.Integration.Contpaqi;
 
 /// <summary>
-/// Productos sobre el SDK real. Solo busca y crea; no borra ni modifica.
+/// Productos sobre el SDK real. Busca, lista, crea y modifica; no borra.
 /// El alta usa <c>fAltaProducto</c> con la estructura <see cref="TProducto"/>. Probado en la
 /// empresa de pruebas.
 /// </summary>
@@ -32,17 +33,59 @@ public sealed class ProductoGatewayContpaqi(SesionContpaqi sesion, TrazaSdk traz
             throw new InvalidOperationException($"fBuscaProducto = {r}: {SdkNative.Mensaje(r)}");
         }
 
-        var descripcion = Leer("CDESCRIPCIONPRODUCTO");
-        var unidad = Leer("CNOMBREUNIDAD");
+        return ProductoActual(Leer);
+    }
+
+    public Task<PaginaDeCatalogo<Producto>> ListarAsync(int pagina, int porPagina, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => Listar(pagina, porPagina));
+
+    /// <summary>Recorre admProductos con fPosPrimerProducto y fPosSiguienteProducto: productos, paquetes y servicios.</summary>
+    private PaginaDeCatalogo<Producto> Listar(int pagina, int porPagina)
+    {
+        var resultado = new PaginaDeCatalogo<Producto>(pagina, porPagina, 0, []);
+        traza.Llamar(
+            $"recorrer productos, página {pagina} de {porPagina} (fPosPrimerProducto/fPosSiguienteProducto)",
+            () =>
+            {
+                resultado = RecorridoDeCatalogo.Pagina(
+                    pagina,
+                    porPagina,
+                    SdkNative.fPosPrimerProducto,
+                    SdkNative.fPosSiguienteProducto,
+                    () => Entero(LeerSinTraza("CIDPRODUCTO")),
+                    () => true,
+                    () => ProductoActual(LeerSinTraza));
+                return 0;
+            },
+            valor: () => $"{resultado.Elementos.Count} de {resultado.Total} productos");
+        return resultado;
+    }
+
+    private static Producto ProductoActual(Func<string, string> leer)
+    {
+        var descripcion = leer("CDESCRIPCIONPRODUCTO");
+        var unidad = leer("CNOMBREUNIDAD");
+        var claveSat = leer("CCLAVESAT");
         return new Producto(
-            Codigo: Leer("CCODIGOPRODUCTO"),
-            Nombre: Leer("CNOMBREPRODUCTO"),
+            Codigo: leer("CCODIGOPRODUCTO"),
+            Nombre: leer("CNOMBREPRODUCTO"),
             Descripcion: string.IsNullOrWhiteSpace(descripcion) ? null : descripcion,
-            Tipo: Entero(Leer("CTIPOPRODUCTO")),
-            Estatus: Entero(Leer("CSTATUSPRODUCTO")),
-            Precio1: Decimal(Leer("CPRECIO1")),
+            Tipo: Entero(leer("CTIPOPRODUCTO")),
+            Estatus: Entero(leer("CSTATUSPRODUCTO")),
+            Precio1: Decimal(leer("CPRECIO1")),
             UnidadBase: string.IsNullOrWhiteSpace(unidad) ? null : unidad,
-            ClaveSat: string.IsNullOrWhiteSpace(Leer("CCLAVESAT")) ? null : Leer("CCLAVESAT"));
+            ClaveSat: string.IsNullOrWhiteSpace(claveSat) ? null : claveSat);
+    }
+
+    private static string LeerSinTraza(string campo)
+    {
+        var valor = new StringBuilder(512);
+        if (SdkNative.fLeeDatoProducto(campo, valor, valor.Capacity) != 0)
+        {
+            return string.Empty;
+        }
+
+        return valor.ToString().Trim();
     }
 
     public Task<ResultadoActualizarProducto> ActualizarAsync(string codigo, CambiosProducto cambios, CancellationToken ct) =>

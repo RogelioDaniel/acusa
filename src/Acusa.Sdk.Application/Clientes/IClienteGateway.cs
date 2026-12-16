@@ -6,6 +6,11 @@ public interface IClienteGateway
     /// <summary>Busca por código. Devuelve <c>null</c> si no existe.</summary>
     Task<Cliente?> BuscarAsync(string codigo, CancellationToken ct);
 
+    /// <summary>
+    /// Una página del catálogo de clientes: tipo cliente (1) y cliente-proveedor (2). Los proveedores (3) no se incluyen.
+    /// </summary>
+    Task<PaginaDeCatalogo<Cliente>> ListarAsync(int pagina, int porPagina, CancellationToken ct);
+
     /// <summary>Da de alta un cliente. Si algo falla no deja registros a medias.</summary>
     Task<ResultadoCrear> CrearAsync(NuevoCliente cliente, CancellationToken ct);
 

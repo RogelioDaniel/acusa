@@ -1,5 +1,48 @@
 # Changelog
 
+## Worker 1.4.7
+
+- El listado de clientes y productos salta el registro «(Ninguno)» que CONTPAQi Comercial guarda con id 0 en cada catálogo.
+  Con 1.4.6 el recorrido se detenía en ese registro y los dos listados llegaban vacíos.
+
+## Worker 1.4.6 y Central · listado de clientes y productos
+
+- `GET /api/empresas/{empresaId}/clientes/listar` y `GET /api/empresas/{empresaId}/productos/listar` devuelven el catálogo completo
+  de la empresa por páginas (`pagina` desde 1, `porPagina` de 1 a 500, 100 por omisión), con `total` y `totalPaginas`.
+- Cada elemento trae el mismo `id` que devuelve buscar, así que sirve directo para consultar, actualizar o facturar.
+- Clientes: tipo cliente y cliente-proveedor; los proveedores no se incluyen. Productos: productos, paquetes y servicios.
+- El worker recorre el catálogo con `fPosPrimerCteProv`/`fPosSiguienteCteProv` y `fPosPrimerProducto`/`fPosSiguienteProducto`,
+  sin escribir cada lectura en la bitácora. Un worker anterior a 1.4.6 responde que no implementa la operación.
+
+## Central · instalación en Ubuntu
+
+- `deploy/ubuntu`: instalación con Docker y HTTPS, respaldo diario, restauración y regreso a la versión anterior. Ver `deploy/ubuntu/LEEME.md`.
+- `Orquestador__EmpresasIniciales` acepta el número de cada empresa (`31:adEMPRESA`) y `Orquestador__PrimerId` indica dónde empiezan los ids
+  nuevos. Al cambiar de servidor, las empresas conservan su número.
+- `Orquestador__DiasConArchivos` quita de Central el contenido de los XML y PDF después de esos días. Con 0, el valor por omisión, los conserva.
+
+## Worker 1.4.5
+
+- Si la empresa redondea las cantidades o los precios y eso cambia el subtotal, crear el documento responde `422` antes de crearlo.
+  Antes el documento ya quedaba en Comercial, sin timbrar.
+- Cancelar una factura que nunca se timbró responde `422` y lo explica: CONTPAQi Comercial solo cancela facturas timbradas; las demás se
+  eliminan desde Comercial.
+
+## Worker 1.4.4
+
+- `ivaPorcentaje: 0` factura con tasa 0. Antes el cero no se enviaba y CONTPAQi Comercial aplicaba su 16 %.
+- Si el concepto tiene el IEPS o la retención de IVA «Sin uso», crear el documento responde `422` y dice cuál activar. Antes se creaba
+  sin ese impuesto y sin avisar.
+- Si el subtotal o los impuestos que calculó Comercial no son los pedidos, responde `422` con los dos importes.
+- Acusa Worker ya no muestra «Abrir panel del worker» ni «Código del panel»: ese panel no funciona cuando el worker corre como servicio.
+
+## Worker 1.4.3
+
+- Contraseña del certificado (CSD) por empresa. En Acusa Worker se elige la empresa, se escribe la contraseña y se guarda cifrada en
+  `C:\ProgramData\Acusa\worker-csd-{empresa}.dat`. Se usa desde el siguiente timbrado, sin reiniciar el servicio.
+- La contraseña que ya estaba guardada (`worker-csd.dat`) queda como general: se usa en las empresas que no tienen una propia.
+- Si CONTPAQi no valida el certificado (160401) o falta la contraseña, el error dice de qué empresa es la contraseña por revisar.
+
 ## Worker 1.3.0
 
 - Acusa Worker no se abre dos veces en el mismo servidor: la segunda vez muestra la ventana que ya estaba abierta y avisa.

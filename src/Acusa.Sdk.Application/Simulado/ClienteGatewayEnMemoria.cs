@@ -7,10 +7,21 @@ namespace Acusa.Sdk.Application.Simulado;
 /// <summary>Clientes en memoria con las mismas reglas observadas en CONTPAQi (lista de precios 1, tipo 1, moneda 1).</summary>
 public sealed class ClienteGatewayEnMemoria(int listaPrecios = 1) : IClienteGateway
 {
+    private const int TipoProveedor = 3;
+
     private readonly ConcurrentDictionary<string, Cliente> _clientes = new(StringComparer.Ordinal);
 
     public Task<Cliente?> BuscarAsync(string codigo, CancellationToken ct) =>
         Task.FromResult(_clientes.TryGetValue(codigo, out var c) ? c : null);
+
+    public Task<PaginaDeCatalogo<Cliente>> ListarAsync(int pagina, int porPagina, CancellationToken ct)
+    {
+        var clientes = _clientes.Values
+            .Where(cliente => cliente.Tipo != TipoProveedor)
+            .OrderBy(cliente => cliente.Codigo, StringComparer.Ordinal)
+            .ToList();
+        return Task.FromResult(PaginaDeCatalogo<Cliente>.De(clientes, pagina, porPagina));
+    }
 
     private readonly ConcurrentDictionary<int, Direccion> _direcciones = new();
     private readonly object _candadoDirecciones = new();

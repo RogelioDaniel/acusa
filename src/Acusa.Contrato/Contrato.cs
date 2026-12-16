@@ -18,6 +18,12 @@ public static class Operaciones
     public const string ClienteLeer = "cliente.leer";
     public const string ProductoCrear = "producto.crear";
     public const string ProductoLeer = "producto.leer";
+
+    /// <summary>Una página del catálogo de clientes de la empresa (sin proveedores).</summary>
+    public const string ClientesLeer = "clientes.leer";
+
+    /// <summary>Una página del catálogo de productos y servicios de la empresa.</summary>
+    public const string ProductosLeer = "productos.leer";
     public const string DocumentoCrear = "documento.crear";
     public const string DocumentoCrearConOpciones = "documento.crear-con-opciones";
     public const string AbonoCrear = "abono.crear";
@@ -61,7 +67,7 @@ public static class Operaciones
     public static readonly IReadOnlyList<string> ImplementadasPorElWorker =
     [
         ClienteCrear, ClienteLeer, ClienteActualizar, ProductoCrear, ProductoLeer, ProductoActualizar, DireccionCrear, DireccionLeer,
-        DireccionesLeer, DireccionAgregar, DireccionActualizar,
+        DireccionesLeer, ClientesLeer, ProductosLeer, DireccionAgregar, DireccionActualizar,
         DocumentoCrear, DocumentoCrearConOpciones, DocumentoLeer, AbonoCrear,
         DocumentoEmitir, DocumentoCancelar, DocumentoEmitirLote, DocumentoCancelarLote, DocumentoObtenerArchivo,
     ];
@@ -72,6 +78,14 @@ public static class Operaciones
     /// </summary>
     public static bool EsLectura(string tipoProceso) =>
         tipoProceso.EndsWith(".leer", StringComparison.Ordinal) || tipoProceso == DocumentoObtenerArchivo;
+}
+
+/// <summary>Límites de las páginas de los catálogos de clientes y productos.</summary>
+public static class PaginasDeCatalogo
+{
+    public const int PorPaginaPorOmision = 100;
+    public const int PorPaginaMaximo = 500;
+    public const int PaginaMaxima = 100_000;
 }
 
 /// <summary>Cuerpo de <c>POST /api/sdk/execute</c>.</summary>

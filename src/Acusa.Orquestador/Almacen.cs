@@ -561,6 +561,32 @@ public sealed class Almacen
             ("$cliente", clienteId), ("$tipo", tipo), ("$empresa", empresa), ("$clave", clave));
     }
 
+    /// <summary>Igual que <see cref="RegistrarRecurso"/> para varias claves, en una sola transacción.</summary>
+    public IReadOnlyDictionary<string, long> RegistrarRecursos(string clienteId, string tipo, string empresa, IReadOnlyList<string> claves)
+    {
+        var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+        using var conexion = Abrir();
+        using var transaccion = conexion.BeginTransaction();
+        foreach (var clave in claves.Distinct(StringComparer.Ordinal))
+        {
+            using var insertar = Comando(
+                conexion,
+                "INSERT OR IGNORE INTO recursos (cliente_id, tipo, empresa, clave, creado) VALUES ($cliente, $tipo, $empresa, $clave, $creado)",
+                ("$cliente", clienteId), ("$tipo", tipo), ("$empresa", empresa), ("$clave", clave), ("$creado", Ahora()));
+            insertar.Transaction = transaccion;
+            insertar.ExecuteNonQuery();
+            using var consultar = Comando(
+                conexion,
+                "SELECT id FROM recursos WHERE cliente_id=$cliente AND tipo=$tipo AND empresa=$empresa AND clave=$clave",
+                ("$cliente", clienteId), ("$tipo", tipo), ("$empresa", empresa), ("$clave", clave));
+            consultar.Transaction = transaccion;
+            ids[clave] = Convert.ToInt64(consultar.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        transaccion.Commit();
+        return ids;
+    }
+
     public RecursoAcusa? BuscarRecurso(string clienteId, string tipo, long id)
     {
         using var conexion = Abrir();

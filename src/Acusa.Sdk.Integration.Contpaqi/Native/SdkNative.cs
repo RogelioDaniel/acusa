@@ -31,6 +31,8 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaCteProv();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelarModificacionCteProv();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEditaCteProv();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosPrimerCteProv();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteCteProv();
 
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaProducto(string codigo);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoProducto(string campo, StringBuilder valor, int longitud);
@@ -40,6 +42,8 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSetDatoProducto(string campo, string valor);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaProducto();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelarModificacionProducto();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosPrimerProducto();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteProducto();
 
     // Direcciones (admDomicilios). El tipo de dirección es un byte.
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaDireccionCteProv(string codigoCteProv, byte tipoDireccion);
