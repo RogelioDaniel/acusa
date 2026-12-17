@@ -14,6 +14,8 @@ namespace Acusa.Sdk.Application.Documentos;
 /// <param name="Total">CTOTAL.</param>
 /// <param name="Cancelado">CCANCELADO distinto de 0.</param>
 /// <param name="Uuid">CUUIDCFDI; vacío mientras el documento no esté timbrado.</param>
+/// <param name="FormaPago">Clave SAT de la forma de pago (CMETODOPAG en CONTPAQi Comercial).</param>
+/// <param name="Observaciones">COBSERVACIONES.</param>
 public sealed record Documento(
     int Id,
     string Concepto,
@@ -29,7 +31,9 @@ public sealed record Documento(
     int IdMoneda = 1,
     decimal TipoCambio = 1m,
     string? MetodoPago = null,
-    decimal? Pendiente = null);
+    decimal? Pendiente = null,
+    string? FormaPago = null,
+    string? Observaciones = null);
 
 /// <summary>Una partida del documento.</summary>
 /// <param name="ProductoCodigo">Producto que ya exista.</param>

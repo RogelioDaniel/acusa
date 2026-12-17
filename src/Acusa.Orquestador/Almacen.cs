@@ -587,6 +587,15 @@ public sealed class Almacen
         return ids;
     }
 
+    /// <summary>
+    /// Quita el id de un recurso que ya no existe en CONTPAQi Comercial, como una factura eliminada, para que deje de resolverse.
+    /// Si la misma clave vuelve a registrarse, recibe un id nuevo.
+    /// </summary>
+    public bool QuitarRecurso(string clienteId, string tipo, long id) =>
+        Ejecutar(
+            "DELETE FROM recursos WHERE id=$id AND cliente_id=$cliente AND tipo=$tipo",
+            ("$id", id), ("$cliente", clienteId), ("$tipo", tipo)) > 0;
+
     public RecursoAcusa? BuscarRecurso(string clienteId, string tipo, long id)
     {
         using var conexion = Abrir();

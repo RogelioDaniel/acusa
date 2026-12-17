@@ -8,8 +8,9 @@ using Acusa.Sdk.Integration.Contpaqi.Native;
 namespace Acusa.Sdk.Integration.Contpaqi;
 
 /// <summary>
-/// Documentos sobre el SDK real. Busca, crea borradores, timbra y cancela; no borra. El servicio ya validó candados,
-/// documento de prueba y motivo: aquí solo se ejecuta.
+/// Documentos sobre el SDK real. Busca, crea borradores, timbra y cancela; edita y borra facturas sin timbrar y sus movimientos
+/// (ver <c>DocumentoGatewayContpaqi.Edicion.cs</c>). El servicio ya validó candados, documento de prueba y motivo: aquí solo se
+/// ejecuta.
 /// Crear: <c>fAltaDocumento</c>, un <c>fAltaMovimiento</c> por partida y <c>fGuardaDocumento</c>.
 /// Timbrar y cancelar: <c>fEmitirDocumento</c>, <c>fCancelaDocumentoConMotivo</c> y <c>fCancelaDocumento</c>.
 /// Probado con un PAC y certificado de pruebas.
@@ -335,30 +336,10 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
             }
         }
 
-        foreach (var partida in documento.Partidas)
+        var problemaDeLasPartidas = RevisarProductos(documento.Partidas) ?? RevisarImportesEnElConcepto(documento.Partidas, documento.Concepto);
+        if (problemaDeLasPartidas is not null)
         {
-            var p = traza.Llamar($"fBuscaProducto('{partida.ProductoCodigo}')", () => SdkNative.fBuscaProducto(partida.ProductoCodigo));
-            if (p != 0)
-            {
-                return Invalido($"No existe el producto {partida.ProductoCodigo}.", p);
-            }
-        }
-
-        var concepto = traza.Llamar($"fBuscaConceptoDocto('{documento.Concepto}')", () => SdkNative.fBuscaConceptoDocto(documento.Concepto));
-        if (concepto != 0)
-        {
-            return Invalido($"No existe el concepto {documento.Concepto}.", concepto);
-        }
-
-        if (ImpuestosDelMovimiento.SinUsoEnElConcepto(documento.Partidas, documento.Concepto, DatoDelConcepto) is { } impuestoSinUso)
-        {
-            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: impuestoSinUso);
-        }
-
-        var decimales = new DecimalesDeLaEmpresa(DecimalesDe("CDECIMALESUNIDADES"), DecimalesDe("CDECIMALESPRECIOVENTA"));
-        if (ImportesDelDocumento.DiferenciaPorRedondeo(documento.Partidas, decimales) is { } redondeo)
-        {
-            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: redondeo);
+            return new ResultadoCrearDocumento(TipoResultadoCrear.Invalido, Mensaje: problemaDeLasPartidas.Mensaje, CodigoSdk: problemaDeLasPartidas.Codigo);
         }
 
         var maximoMovimientos = MaximoMovimientosDelConcepto();
@@ -441,46 +422,10 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
                     return ErrorConDocumentoIncompleto(id, $"fAltaMovimiento(partida {indice})", e);
                 }
 
-                if (partida.Precio > 0)
+                var problemaDelMovimiento = AsignarDatosAlMovimiento(partida, $"partida {indice}");
+                if (problemaDelMovimiento is not null)
                 {
-                    var precio = partida.Precio.ToString(CultureInfo.InvariantCulture);
-                    e = traza.Llamar($"fSetDatoMovimiento('CPRECIO','{precio}')", () => SdkNative.fSetDatoMovimiento("CPRECIO", precio));
-                    if (e != 0)
-                    {
-                        return ErrorConDocumentoIncompleto(id, $"fSetDatoMovimiento(CPRECIO, partida {indice})", e);
-                    }
-                }
-
-                // Nombres reales de los campos del movimiento (admMovimientos, consultados en la empresa de pruebas el 2026-11-12):
-                // CPORCENTAJEIMPUESTO1..3 y CPORCENTAJERETENCION1..2. «CPORCENTAJERETENCION» sin número y CPORCENTAJEIMPUESTO4 no
-                // existen (error 73). La retención de IVA va en CPORCENTAJERETENCION2. Sin editar y guardar el movimiento, Comercial
-                // ignora el porcentaje enviado y aplica el de su configuración; lo mismo pasa si no se le envía uno en cero (2026-12-13).
-                // Las observaciones (COBSERVAMOV) se asignan en la misma edición.
-                var datos = DatosDelMovimiento.PorAsignar(partida);
-                if (datos.Count > 0)
-                {
-                    e = traza.Llamar("fEditarMovimiento()", SdkNative.fEditarMovimiento);
-                    if (e != 0)
-                    {
-                        return ErrorConDocumentoIncompleto(id, $"fEditarMovimiento (partida {indice})", e);
-                    }
-
-                    foreach (var (campo, texto) in datos)
-                    {
-                        e = traza.Llamar($"fSetDatoMovimiento('{campo}','{texto}')", () => SdkNative.fSetDatoMovimiento(campo, texto));
-                        if (e != 0)
-                        {
-                            traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
-                            return ErrorConDocumentoIncompleto(id, $"fSetDatoMovimiento({campo}, partida {indice})", e);
-                        }
-                    }
-
-                    e = traza.Llamar("fGuardaMovimiento()", SdkNative.fGuardaMovimiento);
-                    if (e != 0)
-                    {
-                        traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
-                        return ErrorConDocumentoIncompleto(id, $"fGuardaMovimiento (partida {indice})", e);
-                    }
+                    return RechazoConDocumentoIncompleto(id, problemaDelMovimiento);
                 }
             }
 
@@ -532,6 +477,110 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
         }
 
         return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, guardado);
+    }
+
+    /// <summary>Que exista el producto de cada partida. Es la primera revisión al crear una factura y al agregarle un movimiento.</summary>
+    private ProblemaSdk? RevisarProductos(IReadOnlyList<NuevaPartida> partidas)
+    {
+        foreach (var partida in partidas)
+        {
+            var busqueda = traza.Llamar($"fBuscaProducto('{partida.ProductoCodigo}')", () => SdkNative.fBuscaProducto(partida.ProductoCodigo));
+            if (busqueda != 0)
+            {
+                return new ProblemaSdk($"No existe el producto {partida.ProductoCodigo}.", busqueda);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Que exista el concepto, que use los impuestos que se piden y que los decimales de la empresa no cambien el importe. Deja
+    /// posicionado el concepto para leer su máximo de movimientos.
+    /// </summary>
+    private ProblemaSdk? RevisarImportesEnElConcepto(IReadOnlyList<NuevaPartida> partidas, string concepto)
+    {
+        var busqueda = traza.Llamar($"fBuscaConceptoDocto('{concepto}')", () => SdkNative.fBuscaConceptoDocto(concepto));
+        if (busqueda != 0)
+        {
+            return new ProblemaSdk($"No existe el concepto {concepto}.", busqueda);
+        }
+
+        if (ImpuestosDelMovimiento.SinUsoEnElConcepto(partidas, concepto, DatoDelConcepto) is { } impuestoSinUso)
+        {
+            return new ProblemaSdk(impuestoSinUso);
+        }
+
+        var decimales = new DecimalesDeLaEmpresa(DecimalesDe("CDECIMALESUNIDADES"), DecimalesDe("CDECIMALESPRECIOVENTA"));
+        if (ImportesDelDocumento.DiferenciaPorRedondeo(partidas, decimales) is { } redondeo)
+        {
+            return new ProblemaSdk(redondeo);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Asigna al movimiento recién dado de alta el precio y, en una sola edición, los impuestos y las observaciones. Lo usan la
+    /// creación de la factura y el movimiento que se agrega después.
+    /// </summary>
+    /// <remarks>
+    /// Nombres reales de los campos del movimiento (admMovimientos, consultados en la empresa de pruebas el 2026-11-12):
+    /// CPORCENTAJEIMPUESTO1..3 y CPORCENTAJERETENCION1..2. «CPORCENTAJERETENCION» sin número y CPORCENTAJEIMPUESTO4 no existen
+    /// (error 73). La retención de IVA va en CPORCENTAJERETENCION2. Sin editar y guardar el movimiento, Comercial ignora el
+    /// porcentaje enviado y aplica el de su configuración; lo mismo pasa si no se le envía uno en cero (2026-12-13).
+    /// </remarks>
+    /// <param name="descripcion">Cómo se nombra el movimiento en el mensaje de error, por ejemplo «partida 2».</param>
+    private ProblemaSdk? AsignarDatosAlMovimiento(NuevaPartida partida, string descripcion)
+    {
+        if (partida.Precio > 0)
+        {
+            var precio = partida.Precio.ToString(CultureInfo.InvariantCulture);
+            var asignacion = traza.Llamar($"fSetDatoMovimiento('CPRECIO','{precio}')", () => SdkNative.fSetDatoMovimiento("CPRECIO", precio));
+            if (asignacion != 0)
+            {
+                return Problema($"fSetDatoMovimiento(CPRECIO, {descripcion})", asignacion);
+            }
+        }
+
+        return EditarMovimiento(DatosDelMovimiento.PorAsignar(partida), descripcion);
+    }
+
+    /// <summary>
+    /// Edita el movimiento en el que está posicionado el SDK: <c>fEditarMovimiento</c>, un <c>fSetDatoMovimiento</c> por dato y
+    /// <c>fGuardaMovimiento</c>. Si algo falla, descarta los cambios con <c>fCancelaCambiosMovimiento</c>.
+    /// </summary>
+    private ProblemaSdk? EditarMovimiento(IReadOnlyList<DatoDelMovimiento> datos, string descripcion)
+    {
+        if (datos.Count == 0)
+        {
+            return null;
+        }
+
+        var edicion = traza.Llamar("fEditarMovimiento()", SdkNative.fEditarMovimiento);
+        if (edicion != 0)
+        {
+            return Problema($"fEditarMovimiento ({descripcion})", edicion);
+        }
+
+        foreach (var (campo, texto) in datos)
+        {
+            var asignacion = traza.Llamar($"fSetDatoMovimiento('{campo}','{texto}')", () => SdkNative.fSetDatoMovimiento(campo, texto));
+            if (asignacion != 0)
+            {
+                traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
+                return Problema($"fSetDatoMovimiento({campo}, {descripcion})", asignacion);
+            }
+        }
+
+        var guardado = traza.Llamar("fGuardaMovimiento()", SdkNative.fGuardaMovimiento);
+        if (guardado != 0)
+        {
+            traza.Llamar("fCancelaCambiosMovimiento()", SdkNative.fCancelaCambiosMovimiento);
+            return Problema($"fGuardaMovimiento ({descripcion})", guardado);
+        }
+
+        return null;
     }
 
     private ImportesGuardados LeerImportes() =>
@@ -749,6 +798,9 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
             pendiente = Decimal(textoPendiente);
         }
 
+        var formaPago = Campo(CampoFormaPago);
+        var observaciones = Campo(CampoObservacionesDelDocumento);
+
         // fLeeDatoDocumento no tiene CUUIDCFDI ni CCODIGOCLIENTE (error 73): el UUID sale de fDocumentoUUID,
         // y el código del cliente de su id.
         var uuid = UuidDe(concepto, serie, folio);
@@ -768,7 +820,19 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
             IdMoneda: idMoneda,
             TipoCambio: tipoCambio,
             MetodoPago: metodoPago,
-            Pendiente: pendiente);
+            Pendiente: pendiente,
+            FormaPago: TextoOpcional(formaPago),
+            Observaciones: TextoOpcional(observaciones));
+    }
+
+    private static string? TextoOpcional(string texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            return null;
+        }
+
+        return texto;
     }
 
     /// <summary>UUID del CFDI con <c>fDocumentoUUID</c>; vacío si el documento no está timbrado.</summary>

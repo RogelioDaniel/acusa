@@ -893,6 +893,317 @@ paths:
           description: PDF de la factura.
         '422':
           $ref: '#/components/responses/Error'
+  /api/documentos/{id}/movimientos/consultar:
+    get:
+      tags:
+      - Documentos
+      summary: Consultar movimientos de la factura
+      description: Movimientos de la factura con sus importes. `movimientoId` identifica cada movimiento para actualizarlo o eliminarlo.
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/esperar'
+      responses:
+        '200':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001
+                    neto: 4000
+                    total: 4640
+                    cancelado: false
+                    uuid: null
+                    formaPago: '03'
+                    observaciones: null
+                  movimientos:
+                  - movimientoId: 128
+                    productoId: 15
+                    numero: 1
+                    productoCodigo: SERV0001
+                    unidades: 2
+                    precio: 2000
+                    neto: 4000
+                    descuento: 0
+                    ivaPorcentaje: 16
+                    iva: 640
+                    iepsPorcentaje: 0
+                    ieps: 0
+                    retencionIvaPorcentaje: 0
+                    retencionIva: 0
+                    total: 4640
+                    observaciones: null
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/documentos/{id}/movimientos/agregar:
+    post:
+      tags:
+      - Documentos
+      summary: Agregar movimiento
+      description: 'Solo en una factura sin timbrar; si ya está timbrada responde 422. Mismo formato y validaciones que un movimiento de documentos/crear: sin `precio` se usa el precio actual del producto (en una factura en otra moneda el precio es obligatorio). Regresa la factura con los totales recalculados y el movimiento agregado.'
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Movimiento'
+            example:
+              productoId: 15
+              unidades: 1
+              ivaPorcentaje: 16
+              observaciones: Mes de diciembre
+      responses:
+        '201':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001
+                    neto: 6000
+                    total: 6960
+                    cancelado: false
+                    uuid: null
+                  movimiento:
+                    movimientoId: 129
+                    productoId: 15
+                    numero: 2
+                    productoCodigo: SERV0001
+                    unidades: 1
+                    precio: 2000
+                    neto: 2000
+                    descuento: 0
+                    ivaPorcentaje: 16
+                    iva: 320
+                    iepsPorcentaje: 0
+                    ieps: 0
+                    retencionIvaPorcentaje: 0
+                    retencionIva: 0
+                    total: 2320
+                    observaciones: Mes de diciembre
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/documentos/{id}/movimientos/{movimientoId}/actualizar:
+    patch:
+      tags:
+      - Documentos
+      summary: Actualizar movimiento
+      description: 'Solo en una factura sin timbrar. Cambia unidades, precio, porcentajes u observaciones; todos son opcionales, al menos uno. El producto no se cambia: para eso se elimina el movimiento y se agrega otro. Regresa la factura con los totales recalculados y el movimiento como quedó.'
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/movimiento'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovimientoCambios'
+            example:
+              unidades: 3
+              precio: 1800
+      responses:
+        '200':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001
+                    neto: 5400
+                    total: 6264
+                    cancelado: false
+                    uuid: null
+                  movimiento:
+                    movimientoId: 128
+                    productoId: 15
+                    numero: 1
+                    productoCodigo: SERV0001
+                    unidades: 3
+                    precio: 1800
+                    neto: 5400
+                    descuento: 0
+                    ivaPorcentaje: 16
+                    iva: 864
+                    iepsPorcentaje: 0
+                    ieps: 0
+                    retencionIvaPorcentaje: 0
+                    retencionIva: 0
+                    total: 6264
+                    observaciones: null
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/documentos/{id}/movimientos/{movimientoId}/eliminar:
+    delete:
+      tags:
+      - Documentos
+      summary: Eliminar movimiento
+      description: Solo en una factura sin timbrar. Regresa la factura con los totales recalculados.
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/movimiento'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      responses:
+        '200':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001
+                    neto: 2000
+                    total: 2320
+                    cancelado: false
+                    uuid: null
+                  movimientoEliminado: 128
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/documentos/{id}/actualizar:
+    patch:
+      tags:
+      - Documentos
+      summary: Actualizar factura
+      description: 'Solo una factura sin timbrar; una timbrada ya no se edita y responde 422. Cambia referencia, fecha, forma y método de pago u observaciones, con las mismas claves del SAT que al crear. Si solo cambia la forma o el método de pago, la combinación se revisa con el valor que ya tiene la factura (PPD lleva forma de pago 99).'
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentoCambios'
+            example:
+              referencia: FAC-0001-B
+              formaPago: '99'
+              metodoPago: PPD
+      responses:
+        '200':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001-B
+                    neto: 4000
+                    total: 4640
+                    cancelado: false
+                    uuid: null
+                    metodoPago: PPD
+                    formaPago: '99'
+                    observaciones: null
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/documentos/{id}/eliminar:
+    delete:
+      tags:
+      - Documentos
+      summary: Eliminar factura
+      description: 'Solo una factura sin timbrar; una timbrada no se elimina, se cancela (responde 422). La factura se borra de CONTPAQi Comercial y su `id` deja de existir en Acusa.'
+      parameters:
+      - $ref: '#/components/parameters/id'
+      - $ref: '#/components/parameters/idempotencia'
+      - $ref: '#/components/parameters/esperar'
+      responses:
+        '200':
+          description: Correcto.
+          content:
+            application/json:
+              example:
+                id: 31
+                tareaId: 0e5acca27e5e456eb81ab602b03bd319
+                resultado:
+                  documento:
+                    id: 65
+                    concepto: '5'
+                    serie: null
+                    folio: 65
+                    fecha: 11/26/2026 00:00:00:000
+                    clienteCodigo: CLI0001
+                    referencia: FAC-0001
+                    neto: 4000
+                    total: 4640
+                    cancelado: false
+                    uuid: null
+                  eliminado: true
+        '202':
+          $ref: '#/components/responses/EnCurso'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/documentos/timbrar:
     post:
       tags:
@@ -1034,6 +1345,15 @@ components:
       schema:
         type: string
         maxLength: 100
+    movimiento:
+      name: movimientoId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+      description: movimientoId de /api/documentos/{id}/movimientos/consultar
     esperar:
       name: esperar
       in: query
@@ -1252,6 +1572,8 @@ components:
           type: string
         claveSat:
           type: string
+          pattern: '^[0-9]{8}$'
+          description: Clave de producto o servicio del SAT (c_ClaveProdServ), 8 dígitos. Con otro formato responde 422.
         tipoProducto:
           type: integer
           enum:
@@ -1273,6 +1595,8 @@ components:
           type: number
         claveSat:
           type: string
+          pattern: '^[0-9]{8}$'
+          description: Clave de producto o servicio del SAT (c_ClaveProdServ), 8 dígitos. Con otro formato responde 422.
         textosExtra:
           type: array
           items:
@@ -1350,14 +1674,63 @@ components:
           type: string
         ivaPorcentaje:
           type: number
+          description: 0 es tasa 0. Si se omite, se aplica el de CONTPAQi Comercial, normalmente 16.
         retencionIvaPorcentaje:
           type: number
+          description: Requiere que el concepto tenga activa la retención de IVA; si no, responde 422.
         iepsPorcentaje:
           type: number
+          description: Requiere que el concepto tenga activo el IEPS; si no, responde 422.
         observaciones:
           type: string
           maxLength: 900
           description: "Observaciones del movimiento (COBSERVAMOV), hasta 900 caracteres. El XML usa el nombre del producto como descripción del concepto; Comercial le agrega estas observaciones cuando el concepto del documento tiene «Observaciones en el XML» en Incluir."
+    MovimientoCambios:
+      type: object
+      minProperties: 1
+      description: Todos opcionales, al menos uno. productoId y productoCodigo no se aceptan; para cambiar el producto se elimina el movimiento y se agrega otro.
+      properties:
+        unidades:
+          type: number
+          description: Mayor que 0.
+        precio:
+          type: number
+          description: 0 o mayor.
+        ivaPorcentaje:
+          type: number
+          description: De 0 a 100.
+        retencionIvaPorcentaje:
+          type: number
+          description: De 0 a 100. Requiere que el concepto tenga activa la retención de IVA; si no, responde 422.
+        iepsPorcentaje:
+          type: number
+          description: De 0 a 100. Requiere que el concepto tenga activo el IEPS; si no, responde 422.
+        observaciones:
+          type: string
+          maxLength: 900
+    DocumentoCambios:
+      type: object
+      minProperties: 1
+      description: Todos opcionales, al menos uno.
+      properties:
+        referencia:
+          type: string
+          maxLength: 20
+        fecha:
+          type: string
+          format: date
+        formaPago:
+          type: string
+          description: Clave del SAT, por ejemplo 03 o 99.
+        metodoPago:
+          type: string
+          enum:
+          - PUE
+          - PPD
+          description: PPD lleva formaPago 99; PUE lleva una forma de pago distinta de 99.
+        observaciones:
+          type: string
+          maxLength: 1000
     VariosTimbrar:
       type: object
       required:

@@ -160,14 +160,8 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
 
         var serie = documento.Serie ?? string.Empty;
         var folio = _folios.AddOrUpdate((documento.Concepto, serie), 1, (_, actual) => actual + 1);
-        var neto = documento.Partidas.Sum(p => p.Unidades * p.Precio);
-        var impuestos = documento.Partidas.Sum(p =>
-        {
-            var importe = p.Unidades * p.Precio;
-            return importe * ((p.IvaPorcentaje ?? 0m) + (p.IepsPorcentaje ?? 0m) - (p.RetencionIvaPorcentaje ?? 0m)) / 100m;
-        });
-        var hayImpuestos = documento.Partidas.Any(p => p.IvaPorcentaje is not null || p.IepsPorcentaje is not null || p.RetencionIvaPorcentaje is not null);
         var fecha = (documento.Fecha?.ToDateTime(TimeOnly.MinValue) ?? DateTime.Now).ToString("MM/dd/yyyy", CultureInfo.InvariantCulture) + " 00:00:00:000";
+        var movimientos = documento.Partidas.Select(partida => new MovimientoGuardado(Interlocked.Increment(ref _ultimoMovimiento), partida)).ToList();
 
         var creado = new Documento(
             Id: Interlocked.Increment(ref _ultimoId),
@@ -177,17 +171,238 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
             fecha,
             documento.ClienteCodigo,
             documento.Referencia,
-            neto,
-            Total: Math.Round(hayImpuestos ? neto + impuestos : neto * (1 + TasaIva), 2),
+            Neto: 0m,
+            Total: 0m,
             Cancelado: false,
             Uuid: null,
             documento.IdMoneda,
             documento.TipoCambio,
-            documento.MetodoPago);
-        creado = creado with { Pendiente = creado.Total };
+            documento.MetodoPago,
+            FormaPago: documento.FormaPago);
+        creado = ConTotales(creado, movimientos);
 
+        _movimientos[creado.Id] = movimientos;
         _documentos[(documento.Concepto, serie, folio)] = creado;
         Relacionar(creado.Id, documento.Relacion);
         return new ResultadoCrearDocumento(TipoResultadoCrear.Creado, creado);
     }
+
+    private sealed record MovimientoGuardado(int Id, NuevaPartida Partida);
+
+    private readonly ConcurrentDictionary<int, List<MovimientoGuardado>> _movimientos = new();
+    private readonly object _candadoMovimientos = new();
+    private int _ultimoMovimiento;
+
+    public Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct)
+    {
+        lock (_candadoMovimientos)
+        {
+            return Task.FromResult<IReadOnlyList<Movimiento>>(MovimientosLeidos(documento.Id));
+        }
+    }
+
+    /// <summary>Como en CONTPAQi, el producto debe existir. El concepto y los decimales de la empresa no se simulan.</summary>
+    public async Task<ResultadoEdicion> AgregarMovimientoAsync(Documento documento, NuevaPartida movimiento, CancellationToken ct)
+    {
+        if (await productos.BuscarAsync(movimiento.ProductoCodigo, ct) is null)
+        {
+            return new ResultadoEdicion(TipoResultadoDocumento.Invalido, Mensaje: $"No existe el producto {movimiento.ProductoCodigo}.");
+        }
+
+        lock (_candadoMovimientos)
+        {
+            if (!_documentos.ContainsKey(Clave(documento)))
+            {
+                return Inexistente(documento);
+            }
+
+            var agregado = new MovimientoGuardado(Interlocked.Increment(ref _ultimoMovimiento), movimiento);
+            var movimientos = _movimientos.GetOrAdd(documento.Id, _ => []);
+            movimientos.Add(agregado);
+            return Modificado(documento, agregado.Id);
+        }
+    }
+
+    public Task<ResultadoEdicion> ActualizarMovimientoAsync(Documento documento, int idMovimiento, CambiosMovimiento cambios, CancellationToken ct)
+    {
+        lock (_candadoMovimientos)
+        {
+            var movimientos = _movimientos.GetOrAdd(documento.Id, _ => []);
+            var indice = movimientos.FindIndex(movimiento => movimiento.Id == idMovimiento);
+            if (indice < 0)
+            {
+                return Task.FromResult(MovimientoAjeno(documento, idMovimiento));
+            }
+
+            var partida = movimientos[indice].Partida;
+            movimientos[indice] = movimientos[indice] with
+            {
+                Partida = partida with
+                {
+                    Unidades = cambios.Unidades ?? partida.Unidades,
+                    Precio = cambios.Precio ?? partida.Precio,
+                    IvaPorcentaje = cambios.IvaPorcentaje ?? partida.IvaPorcentaje,
+                    RetencionIvaPorcentaje = cambios.RetencionIvaPorcentaje ?? partida.RetencionIvaPorcentaje,
+                    IepsPorcentaje = cambios.IepsPorcentaje ?? partida.IepsPorcentaje,
+                    Observaciones = cambios.Observaciones ?? partida.Observaciones,
+                },
+            };
+            return Task.FromResult(Modificado(documento, idMovimiento));
+        }
+    }
+
+    public Task<ResultadoEdicion> EliminarMovimientoAsync(Documento documento, int idMovimiento, CancellationToken ct)
+    {
+        lock (_candadoMovimientos)
+        {
+            var movimientos = _movimientos.GetOrAdd(documento.Id, _ => []);
+            if (movimientos.RemoveAll(movimiento => movimiento.Id == idMovimiento) == 0)
+            {
+                return Task.FromResult(MovimientoAjeno(documento, idMovimiento));
+            }
+
+            return Task.FromResult(Modificado(documento, null));
+        }
+    }
+
+    public Task<ResultadoEdicion> ActualizarAsync(Documento documento, CambiosDocumento cambios, CancellationToken ct)
+    {
+        lock (_candadoMovimientos)
+        {
+            if (!_documentos.TryGetValue(Clave(documento), out var actual))
+            {
+                return Task.FromResult(Inexistente(documento));
+            }
+
+            var fecha = actual.Fecha;
+            if (cambios.Fecha is { } fechaNueva)
+            {
+                fecha = fechaNueva.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture) + " 00:00:00:000";
+            }
+
+            var actualizado = actual with
+            {
+                Referencia = cambios.Referencia ?? actual.Referencia,
+                Fecha = fecha,
+                FormaPago = cambios.FormaPago ?? actual.FormaPago,
+                MetodoPago = cambios.MetodoPago ?? actual.MetodoPago,
+                Observaciones = cambios.Observaciones ?? actual.Observaciones,
+            };
+            Guardar(actualizado);
+            return Task.FromResult(new ResultadoEdicion(TipoResultadoDocumento.Hecho, actualizado));
+        }
+    }
+
+    public Task<ResultadoEdicion> EliminarAsync(Documento documento, CancellationToken ct)
+    {
+        lock (_candadoMovimientos)
+        {
+            if (!_documentos.TryRemove(Clave(documento), out var eliminado))
+            {
+                return Task.FromResult(Inexistente(documento));
+            }
+
+            _movimientos.TryRemove(eliminado.Id, out _);
+            _relaciones.TryRemove(eliminado.Id, out _);
+            return Task.FromResult(new ResultadoEdicion(TipoResultadoDocumento.Hecho, eliminado));
+        }
+    }
+
+    /// <summary>Recalcula los totales de la factura con sus movimientos actuales y la guarda, como hace CONTPAQi al cambiarlos.</summary>
+    private ResultadoEdicion Modificado(Documento documento, int? idMovimiento)
+    {
+        if (!_documentos.TryGetValue(Clave(documento), out var actual))
+        {
+            return Inexistente(documento);
+        }
+
+        var recalculado = ConTotales(actual, _movimientos.GetOrAdd(actual.Id, _ => []));
+        Guardar(recalculado);
+        var movimiento = MovimientosLeidos(actual.Id).FirstOrDefault(leido => leido.Id == idMovimiento);
+        return new ResultadoEdicion(TipoResultadoDocumento.Hecho, recalculado, movimiento);
+    }
+
+    private List<Movimiento> MovimientosLeidos(int idDocumento)
+    {
+        var movimientos = _movimientos.GetOrAdd(idDocumento, _ => []);
+        var hayImpuestos = HayImpuestos(movimientos);
+        return movimientos.Select((guardado, indice) => Leido(guardado, indice + 1, hayImpuestos)).ToList();
+    }
+
+    /// <summary>
+    /// Sin porcentajes en ninguna partida se supone IVA del 16 %; con alguno, la partida que no trae IVA va sin él. Es la misma regla
+    /// con la que se calculaba el total al crear.
+    /// </summary>
+    private static Documento ConTotales(Documento documento, IReadOnlyList<MovimientoGuardado> movimientos)
+    {
+        var hayImpuestos = HayImpuestos(movimientos);
+        var neto = movimientos.Sum(movimiento => Importe(movimiento.Partida));
+        var impuestos = movimientos.Sum(movimiento => Importe(movimiento.Partida) * TasaNeta(movimiento.Partida, hayImpuestos) / 100m);
+        var total = Math.Round(neto + impuestos, 2);
+        return documento with { Neto = neto, Total = total, Pendiente = total };
+    }
+
+    private static Movimiento Leido(MovimientoGuardado guardado, int numero, bool hayImpuestos)
+    {
+        var partida = guardado.Partida;
+        var neto = Math.Round(Importe(partida), 2);
+        var ivaPorcentaje = IvaDe(partida, hayImpuestos);
+        var iepsPorcentaje = partida.IepsPorcentaje ?? 0m;
+        var retencionPorcentaje = partida.RetencionIvaPorcentaje ?? 0m;
+        var iva = Math.Round(neto * ivaPorcentaje / 100m, 2);
+        var ieps = Math.Round(neto * iepsPorcentaje / 100m, 2);
+        var retencion = Math.Round(neto * retencionPorcentaje / 100m, 2);
+        return new Movimiento(
+            guardado.Id,
+            numero,
+            partida.ProductoCodigo,
+            partida.Unidades,
+            partida.Precio,
+            neto,
+            Descuento: 0m,
+            ivaPorcentaje,
+            iva,
+            iepsPorcentaje,
+            ieps,
+            retencionPorcentaje,
+            retencion,
+            neto + iva + ieps - retencion,
+            partida.Observaciones);
+    }
+
+    private static bool HayImpuestos(IReadOnlyList<MovimientoGuardado> movimientos) =>
+        movimientos.Any(movimiento =>
+            movimiento.Partida.IvaPorcentaje is not null || movimiento.Partida.IepsPorcentaje is not null || movimiento.Partida.RetencionIvaPorcentaje is not null);
+
+    private static decimal IvaDe(NuevaPartida partida, bool hayImpuestos)
+    {
+        if (partida.IvaPorcentaje is { } porcentaje)
+        {
+            return porcentaje;
+        }
+
+        if (hayImpuestos)
+        {
+            return 0m;
+        }
+
+        return TasaIva * 100m;
+    }
+
+    private static decimal TasaNeta(NuevaPartida partida, bool hayImpuestos) =>
+        IvaDe(partida, hayImpuestos) + (partida.IepsPorcentaje ?? 0m) - (partida.RetencionIvaPorcentaje ?? 0m);
+
+    private static decimal Importe(NuevaPartida partida) => partida.Unidades * partida.Precio;
+
+    private static (string Concepto, string Serie, long Folio) Clave(Documento documento) =>
+        (documento.Concepto, documento.Serie ?? string.Empty, documento.Folio);
+
+    private static ResultadoEdicion Inexistente(Documento documento) =>
+        new(TipoResultadoDocumento.NoEncontrado, Mensaje: $"No existe el documento {Descripcion(documento)}.");
+
+    private static ResultadoEdicion MovimientoAjeno(Documento documento, int idMovimiento) =>
+        new(TipoResultadoDocumento.NoEncontrado, Mensaje: $"La factura {Descripcion(documento)} no tiene el movimiento {idMovimiento}.");
+
+    private static string Descripcion(Documento documento) =>
+        $"{documento.Concepto} {documento.Serie} {documento.Folio}".Replace("  ", " ");
 }

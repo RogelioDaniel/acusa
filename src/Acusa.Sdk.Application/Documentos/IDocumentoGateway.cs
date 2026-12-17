@@ -1,6 +1,8 @@
 namespace Acusa.Sdk.Application.Documentos;
 
-/// <summary>Puerto hacia CONTPAQi para documentos. Busca, crea borradores, timbra y cancela; no borra.</summary>
+/// <summary>
+/// Puerto hacia CONTPAQi para documentos. Busca, crea borradores, timbra y cancela; edita y borra solo facturas sin timbrar.
+/// </summary>
 public interface IDocumentoGateway
 {
     /// <summary>Devuelve <c>null</c> si no existe.</summary>
@@ -31,4 +33,25 @@ public interface IDocumentoGateway
     /// si es un borrador sin timbrar, lo cancela en CONTPAQi sin tocar al SAT.
     /// </summary>
     Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, CancellationToken ct);
+
+    /// <summary>Movimientos del documento, en su orden.</summary>
+    Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct);
+
+    /// <summary>
+    /// Agrega un movimiento a una factura guardada. El servicio ya comprobó que la factura existe y no está timbrada ni
+    /// cancelada; el gateway revisa el producto, el concepto y los decimales de la empresa como al crear.
+    /// </summary>
+    Task<ResultadoEdicion> AgregarMovimientoAsync(Documento documento, NuevaPartida movimiento, CancellationToken ct);
+
+    /// <summary>Cambia un movimiento de la factura. Responde <see cref="TipoResultadoDocumento.NoEncontrado"/> si el movimiento no es de ella.</summary>
+    Task<ResultadoEdicion> ActualizarMovimientoAsync(Documento documento, int idMovimiento, CambiosMovimiento cambios, CancellationToken ct);
+
+    /// <summary>Borra un movimiento de la factura. Responde <see cref="TipoResultadoDocumento.NoEncontrado"/> si el movimiento no es de ella.</summary>
+    Task<ResultadoEdicion> EliminarMovimientoAsync(Documento documento, int idMovimiento, CancellationToken ct);
+
+    /// <summary>Cambia referencia, fecha, forma y método de pago u observaciones de la factura.</summary>
+    Task<ResultadoEdicion> ActualizarAsync(Documento documento, CambiosDocumento cambios, CancellationToken ct);
+
+    /// <summary>Borra la factura. El servicio ya comprobó que no está timbrada.</summary>
+    Task<ResultadoEdicion> EliminarAsync(Documento documento, CancellationToken ct);
 }

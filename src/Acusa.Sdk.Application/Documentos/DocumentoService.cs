@@ -189,14 +189,7 @@ public sealed class DocumentoService(
             (solicitud.Serie ?? string.Empty).Trim().ToUpperInvariant(),
             PoliticaEscritura.NormalizarCodigo(solicitud.ClienteCodigo),
             (solicitud.Referencia ?? string.Empty).Trim().ToUpperInvariant(),
-            (solicitud.Partidas ?? [])
-                .Select(p => p with
-                {
-                    ProductoCodigo = PoliticaEscritura.NormalizarCodigo(p.ProductoCodigo),
-                    Almacen = string.IsNullOrWhiteSpace(p.Almacen) ? null : p.Almacen.Trim().ToUpperInvariant(),
-                    Observaciones = string.IsNullOrWhiteSpace(p.Observaciones) ? null : p.Observaciones.Trim(),
-                })
-                .ToList(),
+            (solicitud.Partidas ?? []).Select(Normalizada).ToList(),
             solicitud.Fecha,
             string.IsNullOrWhiteSpace(solicitud.FormaPago) ? null : solicitud.FormaPago.Trim(),
             string.IsNullOrWhiteSpace(solicitud.UsoCfdi) ? null : solicitud.UsoCfdi.Trim().ToUpperInvariant(),
@@ -215,6 +208,243 @@ public sealed class DocumentoService(
         ExigirSesion();
         return await gateway.CrearAsync(documento, ct);
     }
+
+    private static NuevaPartida Normalizada(NuevaPartida partida) =>
+        partida with
+        {
+            ProductoCodigo = PoliticaEscritura.NormalizarCodigo(partida.ProductoCodigo),
+            Almacen = TextoLimpio(partida.Almacen)?.ToUpperInvariant(),
+            Observaciones = TextoLimpio(partida.Observaciones),
+        };
+
+    private static string? TextoLimpio(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            return null;
+        }
+
+        return texto.Trim();
+    }
+
+    /// <summary>
+    /// Movimientos de una factura. Es una consulta: no pide los interruptores de escritura.
+    /// </summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoMovimientos> ListarMovimientosAsync(ReferenciaDocumento referencia, CancellationToken ct)
+    {
+        referencia = Normalizar(referencia);
+        var motivo = PoliticaEscritura.ValidarReferencia(referencia);
+        if (motivo is not null)
+        {
+            return new ResultadoMovimientos(TipoResultadoDocumento.Invalido, Mensaje: motivo);
+        }
+
+        ExigirSesion();
+        var documento = await LocalizarAsync(referencia, ct);
+        if (documento is null)
+        {
+            return new ResultadoMovimientos(TipoResultadoDocumento.NoEncontrado, Mensaje: $"No existe el documento {referencia}.");
+        }
+
+        var movimientos = await gateway.ListarMovimientosAsync(documento, ct);
+        return new ResultadoMovimientos(TipoResultadoDocumento.Hecho, documento, movimientos);
+    }
+
+    /// <summary>
+    /// Agrega un movimiento a una factura sin timbrar, con las mismas reglas que una partida al crearla, y regresa la factura con
+    /// sus totales recalculados.
+    /// </summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoEdicion> AgregarMovimientoAsync(ReferenciaDocumento referencia, NuevaPartida solicitud, CancellationToken ct)
+    {
+        var movimiento = Normalizada(solicitud);
+        var motivo = politica.Validar(movimiento);
+        if (motivo is not null)
+        {
+            return EdicionInvalida(motivo);
+        }
+
+        var (documento, rechazo) = await FacturaEditableAsync(referencia, AccionModificar, ct);
+        if (documento is null)
+        {
+            return rechazo!;
+        }
+
+        var resultado = await gateway.AgregarMovimientoAsync(documento, movimiento, ct);
+        return await ConTotalesAsync(resultado, documento, ct);
+    }
+
+    /// <summary>Cambia un movimiento de una factura sin timbrar y regresa la factura con sus totales recalculados.</summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoEdicion> ActualizarMovimientoAsync(ReferenciaDocumento referencia, int idMovimiento, CambiosMovimiento solicitud, CancellationToken ct)
+    {
+        var cambios = solicitud with { Observaciones = TextoLimpio(solicitud.Observaciones) };
+        var motivo = politica.Validar(cambios) ?? ValidarIdMovimiento(idMovimiento);
+        if (motivo is not null)
+        {
+            return EdicionInvalida(motivo);
+        }
+
+        var (documento, rechazo) = await FacturaEditableAsync(referencia, AccionModificar, ct);
+        if (documento is null)
+        {
+            return rechazo!;
+        }
+
+        var resultado = await gateway.ActualizarMovimientoAsync(documento, idMovimiento, cambios, ct);
+        return await ConTotalesAsync(resultado, documento, ct);
+    }
+
+    /// <summary>Quita un movimiento de una factura sin timbrar y regresa la factura con sus totales recalculados.</summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoEdicion> EliminarMovimientoAsync(ReferenciaDocumento referencia, int idMovimiento, CancellationToken ct)
+    {
+        var motivo = politica.ValidarEdicionDeDocumentos() ?? ValidarIdMovimiento(idMovimiento);
+        if (motivo is not null)
+        {
+            return EdicionInvalida(motivo);
+        }
+
+        var (documento, rechazo) = await FacturaEditableAsync(referencia, AccionModificar, ct);
+        if (documento is null)
+        {
+            return rechazo!;
+        }
+
+        var resultado = await gateway.EliminarMovimientoAsync(documento, idMovimiento, ct);
+        return await ConTotalesAsync(resultado, documento, ct);
+    }
+
+    /// <summary>
+    /// Cambia referencia, fecha, forma y método de pago u observaciones de una factura sin timbrar. Una factura timbrada ya no se
+    /// edita.
+    /// </summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoEdicion> ActualizarAsync(ReferenciaDocumento referencia, CambiosDocumento solicitud, CancellationToken ct)
+    {
+        var cambios = new CambiosDocumento(
+            TextoLimpio(solicitud.Referencia)?.ToUpperInvariant(),
+            solicitud.Fecha,
+            TextoLimpio(solicitud.FormaPago),
+            MetodosPago.Normalizar(solicitud.MetodoPago),
+            TextoLimpio(solicitud.Observaciones));
+        var motivo = politica.Validar(cambios);
+        if (motivo is not null)
+        {
+            return EdicionInvalida(motivo);
+        }
+
+        var (documento, rechazo) = await FacturaEditableAsync(referencia, AccionModificar, ct);
+        if (documento is null)
+        {
+            return rechazo!;
+        }
+
+        var resultado = await ConTotalesAsync(await gateway.ActualizarAsync(documento, cambios, ct), documento, ct);
+        if (resultado.Tipo == TipoResultadoDocumento.Hecho && cambios.MetodoPago is { } metodoPago && resultado.Documento?.MetodoPago != metodoPago)
+        {
+            return resultado with
+            {
+                Tipo = TipoResultadoDocumento.ErrorSdk,
+                Mensaje = $"Se pidió el método de pago {metodoPago} y CONTPAQi Comercial no lo guardó. Revise la factura en Comercial.",
+            };
+        }
+
+        return resultado;
+    }
+
+    /// <summary>Borra una factura sin timbrar. Una timbrada no se borra: se cancela.</summary>
+    /// <exception cref="SdkNoListoException">La sesión del SDK no está iniciada.</exception>
+    public async Task<ResultadoEdicion> EliminarAsync(ReferenciaDocumento referencia, CancellationToken ct)
+    {
+        var motivo = politica.ValidarEdicionDeDocumentos();
+        if (motivo is not null)
+        {
+            return EdicionInvalida(motivo);
+        }
+
+        var (documento, rechazo) = await FacturaEditableAsync(referencia, AccionEliminar, ct);
+        if (documento is null)
+        {
+            return rechazo!;
+        }
+
+        return await gateway.EliminarAsync(documento, ct);
+    }
+
+    private const string AccionModificar = "modificar";
+    private const string AccionEliminar = "eliminar";
+
+    /// <summary>La factura, si existe y se puede modificar o eliminar: ni cancelada ni timbrada. Si no, el rechazo.</summary>
+    private async Task<(Documento? Documento, ResultadoEdicion? Rechazo)> FacturaEditableAsync(ReferenciaDocumento referencia, string accion, CancellationToken ct)
+    {
+        referencia = Normalizar(referencia);
+        var motivo = PoliticaEscritura.ValidarReferencia(referencia);
+        if (motivo is not null)
+        {
+            return (null, EdicionInvalida(motivo));
+        }
+
+        ExigirSesion();
+        var documento = await LocalizarAsync(referencia, ct);
+        if (documento is null)
+        {
+            return (null, new ResultadoEdicion(TipoResultadoDocumento.NoEncontrado, Mensaje: $"No existe el documento {referencia}."));
+        }
+
+        if (documento.Cancelado)
+        {
+            return (null, EdicionInvalida($"La factura está cancelada; no se puede {accion}.", documento));
+        }
+
+        if (string.IsNullOrWhiteSpace(documento.Uuid))
+        {
+            return (documento, null);
+        }
+
+        var mensaje = "La factura ya está timbrada; no se puede modificar.";
+        if (accion == AccionEliminar)
+        {
+            mensaje = "La factura ya está timbrada; no se puede eliminar; cancélela.";
+        }
+
+        return (null, EdicionInvalida(mensaje, documento));
+    }
+
+    /// <summary>Vuelve a leer la factura después del cambio para regresar los totales que recalculó CONTPAQi Comercial.</summary>
+    private async Task<ResultadoEdicion> ConTotalesAsync(ResultadoEdicion resultado, Documento documento, CancellationToken ct)
+    {
+        if (resultado.Tipo != TipoResultadoDocumento.Hecho)
+        {
+            return resultado;
+        }
+
+        var actualizado = await gateway.BuscarPorIdAsync(documento.Id, ct);
+        if (actualizado is null)
+        {
+            return resultado with
+            {
+                Tipo = TipoResultadoDocumento.ErrorSdk,
+                Mensaje = $"El cambio se aplicó, pero no se pudo volver a leer la factura {documento.Concepto} {documento.Serie} {documento.Folio}. Revísela en CONTPAQi Comercial antes de reintentar.",
+            };
+        }
+
+        return resultado with { Documento = actualizado };
+    }
+
+    private static string? ValidarIdMovimiento(int idMovimiento)
+    {
+        if (idMovimiento > 0)
+        {
+            return null;
+        }
+
+        return "El movimientoId debe ser mayor que cero.";
+    }
+
+    private static ResultadoEdicion EdicionInvalida(string mensaje, Documento? documento = null) =>
+        new(TipoResultadoDocumento.Invalido, documento, Mensaje: mensaje);
 
     public async Task<ResultadoCrearDocumento> CrearAbonoAsync(NuevoAbono solicitud, CancellationToken ct)
     {

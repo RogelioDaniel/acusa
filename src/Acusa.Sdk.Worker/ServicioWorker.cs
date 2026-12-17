@@ -35,7 +35,7 @@ public sealed class OpcionesOrquestador
 public sealed class ClienteOrquestador(HttpClient http, IOptions<OpcionesOrquestador> opciones)
 {
     /// <summary>Versión que se informa al portal.</summary>
-    public const string VersionWorker = "1.4.9";
+    public const string VersionWorker = "1.5.0";
 
     private string? _token;
     private DateTimeOffset _vence;
@@ -159,6 +159,9 @@ public sealed class ServicioWorker(
     IOptions<OpcionesOrquestador> opciones,
     ILogger<ServicioWorker> log) : BackgroundService
 {
+    /// <summary>Tope de tareas seguidas de una misma empresa antes de revisar las demás.</summary>
+    private const int TareasSeguidasPorEmpresa = 20;
+
     /// <summary>Con una sola empresa se conserva el identificador; con varias, cada una se registra como su propio worker.</summary>
     private string IdDe(string empresa) => empresas.Count == 1 ? workerId : $"{workerId}-{empresa}";
 
@@ -235,6 +238,7 @@ public sealed class ServicioWorker(
 
                     hizo = true;
                     await AtenderAsync(tarea, empresa, ct);
+                    await AtenderSiguientesAsync(empresa, ct);
                 }
 
                 if (fallos > 0)
@@ -267,6 +271,34 @@ public sealed class ServicioWorker(
 
         await sesion.CerrarAsync();
         log.LogInformation("Worker detenido; sesión del SDK cerrada.");
+    }
+
+    /// <summary>
+    /// Al terminar una tarea se vuelve a preguntar por la misma empresa antes de pasar a las demás. Con muchas empresas, dar la
+    /// vuelta completa dejaba unos 3 s sin trabajo entre dos tareas de la misma cola. El tope evita que una cola larga deje
+    /// esperando a las otras empresas.
+    /// </summary>
+    private async Task AtenderSiguientesAsync(string empresa, CancellationToken ct)
+    {
+        for (var seguidas = 1; seguidas < TareasSeguidasPorEmpresa; seguidas++)
+        {
+            TareaAsignada? siguiente;
+            try
+            {
+                siguiente = await orquestador.ConsultarAsync(IdDe(empresa), empresa, ct);
+            }
+            catch (EmpresaRechazadaException)
+            {
+                return;
+            }
+
+            if (siguiente is null)
+            {
+                return;
+            }
+
+            await AtenderAsync(siguiente, empresa, ct);
+        }
     }
 
     private async Task AtenderAsync(TareaAsignada tarea, string empresa, CancellationToken ct)

@@ -44,6 +44,7 @@ Acusa; el resto de las operaciones usan ese `id` sin repetir la empresa.
 | Direcciones | `GET /api/clientes/{id}/direcciones/consultar`, `POST …/direcciones/crear`, `PATCH …/direcciones/actualizar` (`tipoDireccion` 0 fiscal, 1 envío) |
 | Productos | `POST /api/empresas/{empresaId}/productos/crear`, `GET …/productos/buscar?codigo=`, `GET …/productos/listar?pagina=&porPagina=`, `GET /api/productos/{id}/consultar`, `PATCH /api/productos/{id}/actualizar` |
 | Documentos | `POST /api/empresas/{empresaId}/documentos/crear`, `GET …/documentos/buscar`, `GET /api/documentos/{id}/consultar` |
+| Edición sin timbrar | `GET /api/documentos/{id}/movimientos/consultar`, `POST …/movimientos/agregar`, `PATCH …/movimientos/{movimientoId}/actualizar`, `DELETE …/movimientos/{movimientoId}/eliminar`, `PATCH /api/documentos/{id}/actualizar`, `DELETE /api/documentos/{id}/eliminar` |
 | Timbrado y cancelación | `POST /api/documentos/{id}/timbrar`, `POST /api/documentos/{id}/cancelar`, `POST /api/documentos/timbrar` y `/cancelar` (varios) |
 | Archivos | `GET /api/documentos/{id}/descargar-xml`, `…/descargar-pdf` |
 | Tareas | `GET /api/tareas/{tareaId}/consultar`, `GET /api/tareas/pendientes` |

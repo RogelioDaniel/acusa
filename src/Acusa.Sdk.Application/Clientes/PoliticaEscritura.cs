@@ -1,10 +1,11 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 
 namespace Acusa.Sdk.Application.Clientes;
 
 /// <summary>
 /// Reglas para escribir en la empresa: formatos y longitudes que acepta CONTPAQi, más los interruptores de escritura,
-/// documentos y timbrado que el cliente decide en la configuración del worker. No existe ninguna operación de borrado.
+/// documentos y timbrado que el cliente decide en la configuración del worker. Solo se borran facturas sin timbrar y sus
+/// movimientos; clientes y productos no se borran.
 /// </summary>
 /// <param name="Permitida">Si es <c>false</c>, toda escritura se rechaza.</param>
 /// <param name="PermitidaDocumentos">
@@ -281,37 +282,10 @@ public sealed partial record PoliticaEscritura(
 
         for (var i = 0; i < partidas.Count; i++)
         {
-            var p = partidas[i];
-            var motivoProducto = ValidarCodigo(NormalizarCodigo(p.ProductoCodigo), $"código de producto de la partida {i + 1}");
-            if (motivoProducto is not null)
+            var motivoPartida = ValidarPartida(partidas[i], $"de la partida {i + 1}");
+            if (motivoPartida is not null)
             {
-                return motivoProducto;
-            }
-
-            if (p.Unidades <= 0)
-            {
-                return $"Las unidades de la partida {i + 1} deben ser mayores que cero.";
-            }
-
-            if (p.Precio < 0)
-            {
-                return $"El precio de la partida {i + 1} no puede ser negativo.";
-            }
-
-            foreach (var (nombre, valor) in new[]
-            {
-                ("IVA", p.IvaPorcentaje), ("retención de IVA", p.RetencionIvaPorcentaje), ("IEPS", p.IepsPorcentaje),
-            })
-            {
-                if (valor is < 0 or > 100)
-                {
-                    return $"El porcentaje de {nombre} de la partida {i + 1} debe estar entre 0 y 100.";
-                }
-            }
-
-            if (p.Observaciones is { Length: > LongitudMaximaObservacionesMovimiento })
-            {
-                return $"Las observaciones de la partida {i + 1} admiten hasta {LongitudMaximaObservacionesMovimiento} caracteres.";
+                return motivoPartida;
             }
         }
 
@@ -338,6 +312,128 @@ public sealed partial record PoliticaEscritura(
         }
 
         return ValidarMoneda(documento.IdMoneda, documento.TipoCambio) ?? ValidarRelacion(documento.Relacion);
+    }
+
+    /// <summary>
+    /// Candados que deben estar abiertos para modificar o eliminar una factura sin timbrar: escritura y documentos. No pide el de
+    /// timbrado, porque no se toca el PAC ni el SAT. <c>null</c> si lo están.
+    /// </summary>
+    public string? ValidarEdicionDeDocumentos()
+    {
+        if (!Permitida)
+        {
+            return "La escritura está deshabilitada. Se activa con Contpaqi:PermitirEscritura.";
+        }
+
+        if (!PermitidaDocumentos)
+        {
+            return "Los documentos están deshabilitados. Se activa con Contpaqi:PermitirDocumentos.";
+        }
+
+        return null;
+    }
+
+    /// <summary>Valida el movimiento que se agrega a una factura con las mismas reglas que una partida al crearla.</summary>
+    public string? Validar(Documentos.NuevaPartida movimiento) =>
+        ValidarEdicionDeDocumentos() ?? ValidarPartida(movimiento, "del movimiento");
+
+    /// <summary>Valida los cambios a un movimiento con las mismas reglas que al agregarlo.</summary>
+    public string? Validar(Documentos.CambiosMovimiento cambios)
+    {
+        var candado = ValidarEdicionDeDocumentos();
+        if (candado is not null)
+        {
+            return candado;
+        }
+
+        if (cambios.EstaVacio)
+        {
+            return "No hay nada que cambiar: indique unidades, precio, ivaPorcentaje, retencionIvaPorcentaje, iepsPorcentaje u observaciones.";
+        }
+
+        return ValidarImportesDelMovimiento(cambios, "del movimiento");
+    }
+
+    public const int LongitudMaximaObservacionesDocumento = 1000;
+
+    /// <summary>Valida los cambios a los datos generales de una factura con las mismas reglas que al crearla.</summary>
+    public string? Validar(Documentos.CambiosDocumento cambios)
+    {
+        var candado = ValidarEdicionDeDocumentos();
+        if (candado is not null)
+        {
+            return candado;
+        }
+
+        if (cambios.EstaVacio)
+        {
+            return "No hay nada que cambiar: indique referencia, fecha, formaPago, metodoPago u observaciones.";
+        }
+
+        if ((cambios.Referencia ?? string.Empty).Trim().Length > LongitudMaximaReferencia)
+        {
+            return $"La referencia admite hasta {LongitudMaximaReferencia} caracteres.";
+        }
+
+        if (cambios.FormaPago is { } forma && (forma.Length != 2 || !forma.All(char.IsAsciiDigit)))
+        {
+            return "La forma de pago es la clave SAT de dos dígitos, por ejemplo 01 o 99.";
+        }
+
+        if (cambios.Fecha is { } fecha && Math.Abs(fecha.DayNumber - DateOnly.FromDateTime(DateTime.Today).DayNumber) > 400)
+        {
+            return "La fecha del documento debe estar a menos de 400 días de hoy.";
+        }
+
+        if (cambios.MetodoPago is { } metodo && metodo is not (Documentos.MetodosPago.UnaExhibicion or Documentos.MetodosPago.Parcialidades))
+        {
+            return "El método de pago es PUE o PPD.";
+        }
+
+        if (cambios.Observaciones is { Length: > LongitudMaximaObservacionesDocumento })
+        {
+            return $"Las observaciones de la factura admiten hasta {LongitudMaximaObservacionesDocumento} caracteres.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidarPartida(Documentos.NuevaPartida partida, string etiqueta) =>
+        ValidarCodigo(NormalizarCodigo(partida.ProductoCodigo), $"código de producto {etiqueta}")
+        ?? ValidarImportesDelMovimiento(
+            new Documentos.CambiosMovimiento(
+                partida.Unidades, partida.Precio, partida.IvaPorcentaje, partida.RetencionIvaPorcentaje, partida.IepsPorcentaje, partida.Observaciones),
+            etiqueta);
+
+    private static string? ValidarImportesDelMovimiento(Documentos.CambiosMovimiento movimiento, string etiqueta)
+    {
+        if (movimiento.Unidades is <= 0)
+        {
+            return $"Las unidades {etiqueta} deben ser mayores que cero.";
+        }
+
+        if (movimiento.Precio is < 0)
+        {
+            return $"El precio {etiqueta} no puede ser negativo.";
+        }
+
+        foreach (var (nombre, valor) in new[]
+        {
+            ("IVA", movimiento.IvaPorcentaje), ("retención de IVA", movimiento.RetencionIvaPorcentaje), ("IEPS", movimiento.IepsPorcentaje),
+        })
+        {
+            if (valor is < 0 or > 100)
+            {
+                return $"El porcentaje de {nombre} {etiqueta} debe estar entre 0 y 100.";
+            }
+        }
+
+        if (movimiento.Observaciones is { Length: > LongitudMaximaObservacionesMovimiento })
+        {
+            return $"Las observaciones {etiqueta} admiten hasta {LongitudMaximaObservacionesMovimiento} caracteres.";
+        }
+
+        return null;
     }
 
     public string? Validar(Documentos.NuevoAbono abono)

@@ -6,7 +6,8 @@ namespace Acusa.Sdk.Integration.Contpaqi.Native;
 /// <summary>
 /// Funciones del SDK de CONTPAQi Comercial (MGWServicios.dll, 32 bits). Las cadenas se pasan como
 /// <c>char*</c>: <see cref="string"/> para entrada y <see cref="StringBuilder"/> para salida.
-/// Solo se declaran las funciones que la API usa; no hay funciones de borrado.
+/// Solo se declaran las funciones que la API usa. Las de borrado (<c>fBorraDocumento</c>, <c>fBorraMovimiento</c>) solo se llaman
+/// sobre facturas sin timbrar.
 /// </summary>
 internal static class SdkNative
 {
@@ -35,6 +36,7 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteCteProv();
 
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaProducto(string codigo);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaIdProducto(int idProducto);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoProducto(string campo, StringBuilder valor, int longitud);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAltaProducto(ref int idProducto, ref TProducto producto);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscaUnidad(string nombre);
@@ -67,9 +69,19 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEditarMovimiento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fGuardaMovimiento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaCambiosMovimiento();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBuscarIdMovimiento(int idMovimiento);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBorraMovimiento(int idDocumento, int idMovimiento);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSetFiltroMovimiento(int idDocumento);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaFiltroMovimiento();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosPrimerMovimiento();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosSiguienteMovimiento();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fPosMovimientoEOF();
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoMovimiento(string campo, StringBuilder valor, int longitud);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fBorraDocumento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSiguienteFolio(string concepto, StringBuilder serie, ref double folio);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAltaDocumentoCargoAbono(ref TDocumento documento);
-    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fSaldarDocumento_Param(
+    [DllImport(Dll, CharSet = CharSet.Ansi)]
+    public static extern int fSaldarDocumento_Param(
         string conceptoPagar, string seriePagar, double folioPagar, string conceptoPago, string seriePago, double folioPago, double importe, int idMoneda, string fecha);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fAgregarRelacionCFDI2(string concepto, string serie, string folio, string tipoRelacion, string uuid);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEditarDocumento();

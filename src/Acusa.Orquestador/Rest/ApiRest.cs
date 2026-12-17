@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Acusa.Contrato;
+using Acusa.Orquestador.Catalogos;
 using Acusa.Orquestador.Facturacion;
 using Acusa.Orquestador.PacPruebas;
 
@@ -20,6 +21,7 @@ public static partial class ApiRest
     private const int DireccionEnvio = 1;
     private const int LongitudMaximaReferencia = 20;
     private const int LongitudMaximaObservacionesMovimiento = 900;
+    private const int LongitudClaveSat = 8;
     private const string AmbientePruebas = "pruebas";
     private const string AmbienteProduccion = "produccion";
     private const string PrefijoUuidDePruebas = "00000000-";
@@ -96,6 +98,7 @@ public static partial class ApiRest
         RutaDeRecurso(aplicacion, "POST", "/api/documentos/{id:long}/cancelar", TipoDocumento, true, CancelarAsync);
         RutaDeRecurso(aplicacion, "GET", "/api/documentos/{id:long}/descargar-xml", TipoDocumento, false, contexto => ArchivoAsync(contexto, "xml"));
         RutaDeRecurso(aplicacion, "GET", "/api/documentos/{id:long}/descargar-pdf", TipoDocumento, false, contexto => ArchivoAsync(contexto, "pdf"));
+        MapearEdicionDeDocumentos(aplicacion);
 
         RutaGeneral(aplicacion, "POST", "/api/documentos/timbrar", true, contexto => VariosAsync(contexto, cancelar: false));
         RutaGeneral(aplicacion, "POST", "/api/documentos/cancelar", true, contexto => VariosAsync(contexto, cancelar: true));
@@ -803,6 +806,7 @@ public static partial class ApiRest
     {
         var cuerpo = contexto.Cuerpo!;
         var errores = Requeridos(cuerpo, ("codigo", "Código"), ("nombre", "Nombre"), ("unidadBase", "Unidad base"));
+        ValidarClaveSat(cuerpo, errores);
         if (errores.Count > 0)
         {
             return Errores.Validacion(errores);
@@ -827,8 +831,33 @@ public static partial class ApiRest
             errores.Add("No hay datos que actualizar");
         }
 
+        ValidarClaveSat(contexto.Cuerpo!, errores);
         cambios["codigo"] = contexto.Recurso!.Clave;
         return Orden(contexto, Operaciones.ProductoActualizar, cambios, 200, errores);
+    }
+
+    /// <summary>
+    /// La clave de producto o servicio del SAT (c_ClaveProdServ) son 8 dígitos y debe estar vigente en el catálogo del SAT. Vacía o ausente no se revisa: es opcional al crear
+    /// y al actualizar.
+    /// </summary>
+    private static void ValidarClaveSat(JsonObject cuerpo, List<string> errores)
+    {
+        var clave = Texto(cuerpo["claveSat"])?.Trim();
+        if (string.IsNullOrEmpty(clave))
+        {
+            return;
+        }
+
+        if (clave.Length != LongitudClaveSat || !clave.All(char.IsAsciiDigit))
+        {
+            errores.Add($"Clave SAT debe tener {LongitudClaveSat} dígitos");
+            return;
+        }
+
+        if (!CatalogoProductosServiciosSat.EstaVigente(clave, DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-6))))
+        {
+            errores.Add($"La clave SAT {clave} no existe o no está vigente en el catálogo c_ClaveProdServ del SAT");
+        }
     }
 
     private static async Task<IResult> CrearDocumentoAsync(Contexto contexto)
@@ -882,61 +911,10 @@ public static partial class ApiRest
             errores.Add("Movimientos: se necesita al menos uno");
         }
 
-        var partidasPedidas = new List<(string? ProductoCodigo, decimal? Unidades, decimal? Precio, string Almacen, decimal? Iva, decimal? RetencionIva, decimal? Ieps, string? Observaciones)>();
+        var partidasPedidas = new List<MovimientoPedido>();
         for (var indice = 0; indice < movimientos.Count; indice++)
         {
-            var movimiento = movimientos[indice];
-            var etiqueta = $"Movimiento {indice + 1}: producto";
-            var productoCodigo = ResolverCodigo(contexto, movimiento, "productoId", "productoCodigo", TipoProducto, etiqueta, errores);
-            if (Numero(movimiento["unidades"]) is not > 0)
-            {
-                errores.Add($"Movimiento {indice + 1}: unidades debe ser mayor que 0");
-            }
-
-            if (Numero(movimiento["precio"]) is < 0)
-            {
-                errores.Add($"Movimiento {indice + 1}: precio debe ser 0 o mayor");
-            }
-
-            if (!opciones.EnPesos && Numero(movimiento["precio"]) is null)
-            {
-                errores.Add($"Movimiento {indice + 1}: precio es obligatorio cuando idMoneda no es 1, porque el precio del producto puede estar en otra moneda");
-            }
-
-            foreach (var campo in new[] { "ivaPorcentaje", "retencionIvaPorcentaje", "iepsPorcentaje" })
-            {
-                if (Numero(movimiento[campo]) is < 0 or > 100)
-                {
-                    errores.Add($"Movimiento {indice + 1}: {campo} debe estar entre 0 y 100");
-                }
-            }
-
-            var almacen = contexto.Opciones.FacturacionAlmacen;
-            if (Texto(movimiento["almacen"]) is { Length: > 0 } almacenPedido)
-            {
-                almacen = almacenPedido.Trim();
-            }
-
-            string? observaciones = null;
-            if (Texto(movimiento["observaciones"])?.Trim() is { Length: > 0 } observacionesPedidas)
-            {
-                observaciones = observacionesPedidas;
-            }
-
-            if (observaciones is { Length: > LongitudMaximaObservacionesMovimiento })
-            {
-                errores.Add($"Movimiento {indice + 1}: observaciones admite hasta {LongitudMaximaObservacionesMovimiento} caracteres");
-            }
-
-            partidasPedidas.Add((
-                productoCodigo,
-                Numero(movimiento["unidades"]),
-                Numero(movimiento["precio"]),
-                almacen,
-                Numero(movimiento["ivaPorcentaje"]),
-                Numero(movimiento["retencionIvaPorcentaje"]),
-                Numero(movimiento["iepsPorcentaje"]),
-                observaciones));
+            partidasPedidas.Add(LeerMovimiento(contexto, movimientos[indice], $"Movimiento {indice + 1}", !opciones.EnPesos, errores));
         }
 
         if (errores.Count > 0)
@@ -944,46 +922,10 @@ public static partial class ApiRest
             return Errores.Validacion(errores);
         }
 
-        var partidas = new List<object>();
-        var preciosDeProducto = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
-        foreach (var partida in partidasPedidas)
+        var (partidas, errorDelPrecio) = await PartidasConPrecioAsync(contexto, partidasPedidas);
+        if (errorDelPrecio is not null)
         {
-            var precio = partida.Precio;
-            if (precio is null)
-            {
-                if (!preciosDeProducto.TryGetValue(partida.ProductoCodigo!, out var precioDelProducto))
-                {
-                    var producto = await contexto.Ejecutar(Operaciones.ProductoLeer, new { codigo = partida.ProductoCodigo }, null);
-                    if (!producto.Ok)
-                    {
-                        return Responder(contexto, producto);
-                    }
-
-                    if (producto.Datos is not { ValueKind: JsonValueKind.Object } datosDelProducto
-                        || !datosDelProducto.TryGetProperty("precio1", out var precio1)
-                        || precio1.ValueKind != JsonValueKind.Number)
-                    {
-                        return Errores.Validacion([$"El producto {partida.ProductoCodigo} no tiene precio en CONTPAQi Comercial; envíe el precio en el movimiento"]);
-                    }
-
-                    precioDelProducto = precio1.GetDecimal();
-                    preciosDeProducto[partida.ProductoCodigo!] = precioDelProducto;
-                }
-
-                precio = precioDelProducto;
-            }
-
-            partidas.Add(new
-            {
-                productoCodigo = partida.ProductoCodigo,
-                unidades = partida.Unidades,
-                precio,
-                almacen = partida.Almacen,
-                ivaPorcentaje = partida.Iva,
-                retencionIvaPorcentaje = partida.RetencionIva,
-                iepsPorcentaje = partida.Ieps,
-                observaciones = partida.Observaciones,
-            });
+            return errorDelPrecio;
         }
 
         var regimenFiscal = Texto(cuerpo["regimenFiscal"])!.Trim();

@@ -8,8 +8,8 @@ public sealed record OpcionesFactura(int IdMoneda, decimal? TipoCambio, string? 
     public const int MonedaPesos = 1;
     public const int MaximoUuids = 50;
 
-    private const string UnaExhibicion = "PUE";
-    private const string Parcialidades = "PPD";
+    public const string UnaExhibicion = "PUE";
+    public const string Parcialidades = "PPD";
     private const string FormaPagoPorDefinir = "99";
 
     private static readonly HashSet<string> s_tiposRelacion = ["01", "02", "03", "04", "05", "06", "07"];
@@ -92,7 +92,8 @@ public sealed record OpcionesFactura(int IdMoneda, decimal? TipoCambio, string? 
         datos["tipoCambio"] = tipoCambio;
     }
 
-    private static string? LeerMetodoPago(JsonObject cuerpo, List<string> errores)
+    /// <summary>PUE o PPD, en mayúsculas, revisado contra la forma de pago del mismo cuerpo; <c>null</c> si no viene.</summary>
+    public static string? LeerMetodoPago(JsonObject cuerpo, List<string> errores)
     {
         var metodoPago = Texto(cuerpo["metodoPago"])?.Trim().ToUpperInvariant();
         if (string.IsNullOrEmpty(metodoPago))

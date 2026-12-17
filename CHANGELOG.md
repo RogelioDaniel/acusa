@@ -1,5 +1,27 @@
 # Changelog
 
+## Worker 1.5.0 y Central · edición de facturas sin timbrar
+
+- `GET /api/documentos/{id}/movimientos/consultar` devuelve los movimientos de la factura con sus importes; cada uno trae su
+  `movimientoId` y el `productoId` de Acusa.
+- `POST /api/documentos/{id}/movimientos/agregar` agrega un movimiento con el mismo formato y las mismas validaciones que en
+  `documentos/crear`: sin `precio` se usa el precio actual del producto; los porcentajes de IVA, retención de IVA e IEPS van de 0 a
+  100.
+- `PATCH /api/documentos/{id}/movimientos/{movimientoId}/actualizar` cambia unidades, precio, porcentajes u observaciones. El
+  producto no se cambia: se elimina el movimiento y se agrega otro.
+- `DELETE /api/documentos/{id}/movimientos/{movimientoId}/eliminar` quita un movimiento.
+- `PATCH /api/documentos/{id}/actualizar` cambia referencia, fecha, forma y método de pago u observaciones, con las mismas claves
+  del SAT que al crear.
+- `DELETE /api/documentos/{id}/eliminar` borra la factura de CONTPAQi Comercial y su `id` deja de existir en Acusa.
+- Todas responden con la factura y sus totales recalculados. Una factura timbrada o cancelada no se modifica ni se elimina:
+  responden 422. Una timbrada se cancela con `POST /api/documentos/{id}/cancelar`.
+- El worker usa `fAltaMovimiento`, `fEditarMovimiento`, `fBorraMovimiento`, `fEditarDocumento` y `fBorraDocumento`, y recorre los
+  movimientos con `fSetFiltroMovimiento`. Un worker anterior a 1.5.0 responde que no implementa la operación (422).
+- `productos/crear` y `productos/{id}/actualizar` rechazan con 422 una `claveSat` que no tenga 8 dígitos o que no esté vigente
+  en el catálogo c_ClaveProdServ del SAT (catCFDI del 4 de diciembre de 2026, incrustado en Central).
+- Al terminar una tarea, el worker vuelve a preguntar por la misma empresa antes de revisar las demás (hasta 20 seguidas). Con
+  17 empresas, la vuelta completa dejaba unos 3 s sin trabajo entre dos tareas de la misma cola.
+
 ## Worker 1.4.9
 
 - Las observaciones del movimiento se guardan con un espacio al inicio, porque Comercial las pega al nombre del producto en la

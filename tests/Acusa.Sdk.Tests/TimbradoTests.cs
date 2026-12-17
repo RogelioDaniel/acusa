@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Acusa.Contrato;
 using Acusa.Sdk.Application;
 using Acusa.Sdk.Application.Clientes;
@@ -60,6 +60,39 @@ public class TimbradoTests
             Llamadas.Add("cancelar");
             MotivoRecibido = motivo;
             return interno.CancelarAsync(documento, motivo, uuidSustituto, ct);
+        }
+
+        public Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct) =>
+            interno.ListarMovimientosAsync(documento, ct);
+
+        public Task<ResultadoEdicion> AgregarMovimientoAsync(Documento documento, NuevaPartida movimiento, CancellationToken ct)
+        {
+            Llamadas.Add("agregar movimiento");
+            return interno.AgregarMovimientoAsync(documento, movimiento, ct);
+        }
+
+        public Task<ResultadoEdicion> ActualizarMovimientoAsync(Documento documento, int idMovimiento, CambiosMovimiento cambios, CancellationToken ct)
+        {
+            Llamadas.Add("actualizar movimiento");
+            return interno.ActualizarMovimientoAsync(documento, idMovimiento, cambios, ct);
+        }
+
+        public Task<ResultadoEdicion> EliminarMovimientoAsync(Documento documento, int idMovimiento, CancellationToken ct)
+        {
+            Llamadas.Add("eliminar movimiento");
+            return interno.EliminarMovimientoAsync(documento, idMovimiento, ct);
+        }
+
+        public Task<ResultadoEdicion> ActualizarAsync(Documento documento, CambiosDocumento cambios, CancellationToken ct)
+        {
+            Llamadas.Add("actualizar");
+            return interno.ActualizarAsync(documento, cambios, ct);
+        }
+
+        public Task<ResultadoEdicion> EliminarAsync(Documento documento, CancellationToken ct)
+        {
+            Llamadas.Add("eliminar");
+            return interno.EliminarAsync(documento, ct);
         }
     }
 

@@ -53,6 +53,12 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
                 Operaciones.DocumentoObtenerArchivo => await ObtenerArchivoAsync(tarea.Payload, ct),
                 Operaciones.DocumentoEmitirLote => await LoteAsync(tarea.Payload, emitir: true, ct),
                 Operaciones.DocumentoCancelarLote => await LoteAsync(tarea.Payload, emitir: false, ct),
+                Operaciones.MovimientosLeer => await ListarMovimientosAsync(tarea.Payload, ct),
+                Operaciones.MovimientoAgregar => await AgregarMovimientoAsync(tarea.Payload, ct),
+                Operaciones.MovimientoActualizar => await ActualizarMovimientoAsync(tarea.Payload, ct),
+                Operaciones.MovimientoEliminar => await EliminarMovimientoAsync(tarea.Payload, ct),
+                Operaciones.DocumentoActualizar => await ActualizarDocumentoAsync(tarea.Payload, ct),
+                Operaciones.DocumentoEliminar => await EliminarDocumentoAsync(tarea.Payload, ct),
                 _ => Falla($"Este worker no implementa '{tarea.TipoProceso}'."),
             };
         }
@@ -152,13 +158,7 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
         // «movimientos» es el nombre vigente; «partidas» se sigue aceptando por compatibilidad.
         if ((p.TryGetProperty("movimientos", out var lista) || p.TryGetProperty("partidas", out lista)) && lista.ValueKind == JsonValueKind.Array)
         {
-            foreach (var x in lista.EnumerateArray())
-            {
-                partidas.Add(new NuevaPartida(
-                    Texto(x, "productoCodigo"), Numero(x, "unidades"), Numero(x, "precio"), TextoOpcional(x, "almacen"),
-                    NumeroOpcional(x, "ivaPorcentaje"), NumeroOpcional(x, "retencionIvaPorcentaje"), NumeroOpcional(x, "iepsPorcentaje"),
-                    TextoOpcional(x, "observaciones")));
-            }
+            partidas.AddRange(lista.EnumerateArray().Select(Partida));
         }
 
         if (!FechaValida(p, out var fecha))
@@ -178,6 +178,99 @@ public sealed class Ejecutor(ClienteService clientes, ProductoService productos,
             EnteroOpcional(p, "idMoneda") ?? MonedaPesos, NumeroOpcional(p, "tipoCambio") ?? 1m, TextoOpcional(p, "metodoPago"), Relacion(p));
         var r = await documentos.CrearAsync(nuevo, ct);
         return r.Tipo == TipoResultadoCrear.Creado ? Ok(r.Documento) : Falla(r.Mensaje, r.CodigoSdk);
+    }
+
+    /// <summary>Un movimiento con el formato de documento.crear.</summary>
+    private static NuevaPartida Partida(JsonElement movimiento) =>
+        new(
+            Texto(movimiento, "productoCodigo"), Numero(movimiento, "unidades"), Numero(movimiento, "precio"), TextoOpcional(movimiento, "almacen"),
+            NumeroOpcional(movimiento, "ivaPorcentaje"), NumeroOpcional(movimiento, "retencionIvaPorcentaje"), NumeroOpcional(movimiento, "iepsPorcentaje"),
+            TextoOpcional(movimiento, "observaciones"));
+
+    private async Task<ResultadoTarea> ListarMovimientosAsync(JsonElement datos, CancellationToken ct)
+    {
+        var resultado = await documentos.ListarMovimientosAsync(Referencia(datos), ct);
+        if (resultado.Tipo != TipoResultadoDocumento.Hecho)
+        {
+            return Falla(resultado.Mensaje, resultado.CodigoSdk);
+        }
+
+        return Ok(new { documento = resultado.Documento, movimientos = resultado.Movimientos });
+    }
+
+    /// <summary>El movimiento viaja en <c>movimiento</c>, con el mismo formato que cada uno de documento.crear.</summary>
+    private async Task<ResultadoTarea> AgregarMovimientoAsync(JsonElement datos, CancellationToken ct)
+    {
+        if (datos.ValueKind != JsonValueKind.Object || !datos.TryGetProperty("movimiento", out var movimiento) || movimiento.ValueKind != JsonValueKind.Object)
+        {
+            return Falla("Indique 'movimiento' con productoCodigo, unidades y precio.");
+        }
+
+        var resultado = await documentos.AgregarMovimientoAsync(Referencia(datos), Partida(movimiento), ct);
+        return ResultadoDeEdicion(resultado, new { documento = resultado.Documento, movimiento = resultado.Movimiento });
+    }
+
+    private async Task<ResultadoTarea> ActualizarMovimientoAsync(JsonElement datos, CancellationToken ct)
+    {
+        if (TextoOpcional(datos, "productoCodigo") is not null || NumeroOpcional(datos, "productoId") is not null)
+        {
+            return Falla(MensajeCambioDeProducto);
+        }
+
+        var cambios = new CambiosMovimiento(
+            NumeroOpcional(datos, "unidades"),
+            NumeroOpcional(datos, "precio"),
+            NumeroOpcional(datos, "ivaPorcentaje"),
+            NumeroOpcional(datos, "retencionIvaPorcentaje"),
+            NumeroOpcional(datos, "iepsPorcentaje"),
+            TextoOpcional(datos, "observaciones"));
+        var resultado = await documentos.ActualizarMovimientoAsync(Referencia(datos), IdMovimiento(datos), cambios, ct);
+        return ResultadoDeEdicion(resultado, new { documento = resultado.Documento, movimiento = resultado.Movimiento });
+    }
+
+    private async Task<ResultadoTarea> EliminarMovimientoAsync(JsonElement datos, CancellationToken ct)
+    {
+        var idMovimiento = IdMovimiento(datos);
+        var resultado = await documentos.EliminarMovimientoAsync(Referencia(datos), idMovimiento, ct);
+        return ResultadoDeEdicion(resultado, new { documento = resultado.Documento, movimientoEliminado = idMovimiento });
+    }
+
+    private async Task<ResultadoTarea> ActualizarDocumentoAsync(JsonElement datos, CancellationToken ct)
+    {
+        if (!FechaValida(datos, out var fecha))
+        {
+            return Falla(FechaConFormatoIncorrecto);
+        }
+
+        var cambios = new CambiosDocumento(
+            TextoOpcional(datos, "referencia"),
+            fecha,
+            TextoOpcional(datos, "formaPago"),
+            TextoOpcional(datos, "metodoPago"),
+            TextoOpcional(datos, "observaciones"));
+        var resultado = await documentos.ActualizarAsync(Referencia(datos), cambios, ct);
+        return ResultadoDeEdicion(resultado, new { documento = resultado.Documento });
+    }
+
+    private async Task<ResultadoTarea> EliminarDocumentoAsync(JsonElement datos, CancellationToken ct)
+    {
+        var resultado = await documentos.EliminarAsync(Referencia(datos), ct);
+        return ResultadoDeEdicion(resultado, new { documento = resultado.Documento, eliminado = true });
+    }
+
+    private const string MensajeCambioDeProducto = "Para cambiar el producto, elimine el movimiento y agregue otro.";
+
+    private static int IdMovimiento(JsonElement datos) =>
+        EnteroOpcional(datos, "movimientoId") ?? 0;
+
+    private static ResultadoTarea ResultadoDeEdicion(ResultadoEdicion resultado, object datosDeRespuesta)
+    {
+        if (resultado.Tipo != TipoResultadoDocumento.Hecho)
+        {
+            return Falla(resultado.Mensaje, resultado.CodigoSdk);
+        }
+
+        return Ok(datosDeRespuesta);
     }
 
     private async Task<ResultadoTarea> CrearAbonoAsync(JsonElement datos, CancellationToken ct)

@@ -39,6 +39,24 @@ public static class Operaciones
     public const string DireccionActualizar = "direccion.actualizar";
     public const string DocumentoObtenerArchivo = "documento.obtener-archivo";
 
+    /// <summary>Movimientos de una factura, con sus importes.</summary>
+    public const string MovimientosLeer = "movimientos.leer";
+
+    /// <summary>Agrega un movimiento a una factura sin timbrar.</summary>
+    public const string MovimientoAgregar = "movimiento.agregar";
+
+    /// <summary>Cambia unidades, precio, impuestos u observaciones de un movimiento de una factura sin timbrar.</summary>
+    public const string MovimientoActualizar = "movimiento.actualizar";
+
+    /// <summary>Quita un movimiento de una factura sin timbrar.</summary>
+    public const string MovimientoEliminar = "movimiento.eliminar";
+
+    /// <summary>Cambia referencia, fecha, forma y método de pago u observaciones de una factura sin timbrar.</summary>
+    public const string DocumentoActualizar = "documento.actualizar";
+
+    /// <summary>Borra de CONTPAQi Comercial una factura sin timbrar.</summary>
+    public const string DocumentoEliminar = "documento.eliminar";
+
     /// <summary>Timbrado masivo: una orden con varios documentos.</summary>
     public const string DocumentoEmitirLote = "documento.emitir.lote";
 
@@ -70,6 +88,7 @@ public static class Operaciones
         DireccionesLeer, ClientesLeer, ProductosLeer, DireccionAgregar, DireccionActualizar,
         DocumentoCrear, DocumentoCrearConOpciones, DocumentoLeer, AbonoCrear,
         DocumentoEmitir, DocumentoCancelar, DocumentoEmitirLote, DocumentoCancelarLote, DocumentoObtenerArchivo,
+        MovimientosLeer, MovimientoAgregar, MovimientoActualizar, MovimientoEliminar, DocumentoActualizar, DocumentoEliminar,
     ];
 
     /// <summary>

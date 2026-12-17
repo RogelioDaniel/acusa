@@ -15,4 +15,8 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Catalogos\productos-servicios-cfdi.tsv" LogicalName="productos-servicios-cfdi.tsv" />
+  </ItemGroup>
+
 </Project>
