@@ -1,5 +1,11 @@
 # Changelog
 
+## Worker 1.5.2
+
+- Actualizar las unidades de un movimiento asigna también CUNIDADESCAPTURADAS: con solo CUNIDADES, Comercial respondía 0 y
+  conservaba las unidades anteriores (prueba en vivo del 17 de diciembre). Después de guardar se compara lo guardado con lo
+  pedido; si Comercial no aplicó algún campo, la API responde error en lugar de 200.
+
 ## Worker 1.5.1
 
 - Al cancelar un CFDI timbrado, el worker entrega a Comercial la contraseña del certificado de la empresa con `fCancelaDoctoInfo`

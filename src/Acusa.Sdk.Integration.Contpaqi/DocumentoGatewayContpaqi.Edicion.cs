@@ -12,6 +12,7 @@ namespace Acusa.Sdk.Integration.Contpaqi;
 public sealed partial class DocumentoGatewayContpaqi
 {
     private const string CampoObservacionesDelDocumento = "COBSERVACIONES";
+    private const string CampoUnidadesCapturadas = "CUNIDADESCAPTURADAS";
 
     public Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct) =>
         sesion.EjecutarAsync(() => Liberando(() => ListarMovimientos(documento.Id)));
@@ -142,7 +143,8 @@ public sealed partial class DocumentoGatewayContpaqi
 
     /// <summary>
     /// <c>fBuscarIdMovimiento</c>, comprueba que sea de la factura, revisa los impuestos del concepto y los decimales con el
-    /// resultado del cambio, y edita solo los campos que se piden. El producto no se cambia.
+    /// resultado del cambio, y edita solo los campos que se piden. El producto no se cambia. Las unidades se asignan también en
+    /// CUNIDADESCAPTURADAS, de donde Comercial recalcula CUNIDADES al guardar; al final se compara lo guardado con lo pedido.
     /// </summary>
     private ResultadoEdicion ActualizarMovimiento(Documento documento, int idMovimiento, CambiosMovimiento cambios)
     {
@@ -176,7 +178,9 @@ public sealed partial class DocumentoGatewayContpaqi
         var datos = new List<DatoDelMovimiento>();
         if (cambios.Unidades is { } unidades)
         {
-            datos.Add(new DatoDelMovimiento("CUNIDADES", unidades.ToString(CultureInfo.InvariantCulture)));
+            var textoUnidades = unidades.ToString(CultureInfo.InvariantCulture);
+            datos.Add(new DatoDelMovimiento(CampoUnidadesCapturadas, textoUnidades));
+            datos.Add(new DatoDelMovimiento("CUNIDADES", textoUnidades));
         }
 
         if (cambios.Precio is { } precio)
@@ -191,7 +195,19 @@ public sealed partial class DocumentoGatewayContpaqi
             return ErrorDeEdicion(problemaDeLaEdicion);
         }
 
-        return new ResultadoEdicion(TipoResultadoDocumento.Hecho, documento, MovimientoGuardado(idMovimiento));
+        var guardado = MovimientoGuardado(idMovimiento);
+        if (guardado is null)
+        {
+            return new ResultadoEdicion(TipoResultadoDocumento.Hecho, documento);
+        }
+
+        var sinAplicar = CambiosSinAplicar.Revisar(cambios, guardado);
+        if (sinAplicar is not null)
+        {
+            return new ResultadoEdicion(TipoResultadoDocumento.ErrorSdk, documento, guardado, sinAplicar);
+        }
+
+        return new ResultadoEdicion(TipoResultadoDocumento.Hecho, documento, guardado);
     }
 
     /// <summary><c>fBuscarIdMovimiento</c>, comprueba que sea de la factura y <c>fBorraMovimiento</c>.</summary>
