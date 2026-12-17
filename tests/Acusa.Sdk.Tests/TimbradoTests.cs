@@ -29,6 +29,8 @@ public class TimbradoTests
         public List<string> Llamadas { get; } = [];
         public string? ClaveRecibida { get; private set; }
         public string? MotivoRecibido { get; private set; }
+        public string? ClaveAlCancelar { get; private set; }
+        public ResultadoDocumento? RechazoAlCancelar { get; set; }
         public ResultadoDocumento? RechazoAlEmitir { get; set; }
 
         public Task<Documento?> BuscarAsync(string concepto, string serie, long folio, CancellationToken ct) => interno.BuscarAsync(concepto, serie, folio, ct);
@@ -55,11 +57,17 @@ public class TimbradoTests
             return interno.EntregarArchivosAsync(documento, formato, incluirContenido, ct);
         }
 
-        public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, CancellationToken ct)
+        public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, string? claveCertificado, CancellationToken ct)
         {
             Llamadas.Add("cancelar");
             MotivoRecibido = motivo;
-            return interno.CancelarAsync(documento, motivo, uuidSustituto, ct);
+            ClaveAlCancelar = claveCertificado;
+            if (RechazoAlCancelar is not null)
+            {
+                return Task.FromResult(RechazoAlCancelar);
+            }
+
+            return interno.CancelarAsync(documento, motivo, uuidSustituto, claveCertificado, ct);
         }
 
         public Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct) =>
@@ -232,6 +240,47 @@ public class TimbradoTests
         Assert.Equal(TipoResultadoDocumento.Invalido, timbra.Tipo);
         Assert.Equal(TipoResultadoDocumento.Invalido, cancela.Tipo);
         Assert.Empty(e.Gateway.Llamadas);
+    }
+
+    [Fact]
+    public async Task Al_cancelar_una_factura_timbrada_se_entrega_la_contrasena_del_certificado_de_la_empresa()
+    {
+        var e = await CrearAsync(claves: new ClavePorEmpresa(new() { ["EMPRESA DE PRUEBA"] = "clave-de-la-empresa" }));
+        var d = await NuevoDocumentoAsync(e);
+        await e.Servicio.EmitirAsync(Ref(d), default);
+
+        var r = await e.Servicio.CancelarAsync(Ref(d), "02", null, default);
+
+        Assert.Equal(TipoResultadoDocumento.Hecho, r.Tipo);
+        Assert.Equal("clave-de-la-empresa", e.Gateway.ClaveAlCancelar);
+    }
+
+    [Fact]
+    public async Task Al_cancelar_un_borrador_sin_timbrar_no_se_entrega_la_contrasena()
+    {
+        var e = await CrearAsync();
+        var d = await NuevoDocumentoAsync(e);
+
+        await e.Servicio.CancelarAsync(Ref(d), null, null, default);
+
+        Assert.Null(e.Gateway.ClaveAlCancelar);
+    }
+
+    [Fact]
+    public async Task Si_Comercial_pide_la_contrasena_para_cancelar_el_mensaje_dice_donde_guardarla()
+    {
+        var e = await CrearAsync(clave: null);
+        var d = await NuevoDocumentoAsync(e);
+        await e.Memoria.EmitirAsync(d, string.Empty, default);
+        e.Gateway.RechazoAlCancelar = new ResultadoDocumento(
+            TipoResultadoDocumento.ErrorSdk,
+            Mensaje: "fCancelaDocumentoConMotivo = 130229: La contraseña privada es obligatoria",
+            CodigoSdk: 130229);
+
+        var r = await e.Servicio.CancelarAsync(Ref(d), "02", null, default);
+
+        Assert.Equal(130229, r.CodigoSdk);
+        Assert.Equal("fCancelaDocumentoConMotivo = 130229: La contraseña privada es obligatoria. Guarde en la aplicación Acusa Worker la contraseña del certificado de EMPRESA DE PRUEBA.", r.Mensaje);
     }
 
     [Fact]

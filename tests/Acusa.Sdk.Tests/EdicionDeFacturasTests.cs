@@ -175,7 +175,7 @@ public sealed class EdicionDeFacturasTests
     {
         var escenario = await CrearEscenarioAsync();
         var factura = await CrearFacturaAsync(escenario);
-        await escenario.Gateway.CancelarAsync(factura, null, null, default);
+        await escenario.Gateway.CancelarAsync(factura, null, null, null, default);
 
         var resultado = await escenario.Documentos.AgregarMovimientoAsync(ReferenciaDe(factura), new NuevaPartida("PRUEBAPR2", 1, 50m), default);
 

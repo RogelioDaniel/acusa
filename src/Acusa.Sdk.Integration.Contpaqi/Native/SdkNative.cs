@@ -108,6 +108,7 @@ internal static class SdkNative
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fEntregEnDiscoXML(string codConcepto, string serie, double folio, int formato, string formatoAmigable);
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaDocumento();
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaDocumentoConMotivo(string motivoCancelacion, string uuidRemplaza);
+    [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fCancelaDoctoInfo(string contrasenaCertificado);
 
     // Parámetros de la empresa abierta: solo lectura.
     [DllImport(Dll, CharSet = CharSet.Ansi)] public static extern int fLeeDatoParametros(string campo, StringBuilder valor, int longitud);

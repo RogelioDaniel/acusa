@@ -55,7 +55,7 @@ public sealed class DocumentoGatewayEnMemoria(IClienteGateway clientes, IProduct
         return Task.FromResult(new ResultadoArchivos(TipoResultadoDocumento.Hecho, documento, archivos));
     }
 
-    public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, CancellationToken ct)
+    public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, string? claveCertificado, CancellationToken ct)
     {
         var cancelado = documento with { Cancelado = true };
         Guardar(cancelado);

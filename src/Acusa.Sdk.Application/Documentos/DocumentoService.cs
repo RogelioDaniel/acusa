@@ -11,6 +11,7 @@ public sealed class DocumentoService(
     IProveedorClaveCertificado? certificado = null)
 {
     private const int CertificadoNoValidado = 160401;
+    private const int FaltaContrasenaParaCancelar = 130229;
 
     /// <summary>
     /// Timbra un documento que ya existe. Antes de llamar al SDK comprueba que el timbrado esté habilitado,
@@ -114,10 +115,20 @@ public sealed class DocumentoService(
                 return Invalido(motivo);
             }
 
-            return await gateway.CancelarAsync(documento, motivoSat, uuidSustituto, ct);
+            var empresa = EmpresaAbierta();
+            var cancelacion = await gateway.CancelarAsync(documento, motivoSat, uuidSustituto, certificado?.ObtenerClave(empresa), ct);
+            if (cancelacion.CodigoSdk != FaltaContrasenaParaCancelar)
+            {
+                return cancelacion;
+            }
+
+            return cancelacion with
+            {
+                Mensaje = $"{cancelacion.Mensaje?.TrimEnd('.')}. Guarde en la aplicación Acusa Worker la contraseña del certificado de {empresa}.",
+            };
         }
 
-        return await gateway.CancelarAsync(documento, null, null, ct);
+        return await gateway.CancelarAsync(documento, null, null, null, ct);
     }
 
     /// <summary>

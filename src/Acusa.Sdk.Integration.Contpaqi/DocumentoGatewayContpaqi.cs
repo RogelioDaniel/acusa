@@ -38,8 +38,8 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
     public Task<ResultadoDocumento> EmitirAsync(Documento documento, string claveCertificado, CancellationToken ct) =>
         sesion.EjecutarAsync(() => Liberando(() => Emitir(documento, claveCertificado)));
 
-    public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, CancellationToken ct) =>
-        sesion.EjecutarAsync(() => Liberando(() => CancelarDocumento(documento, motivo, uuidSustituto)));
+    public Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, string? claveCertificado, CancellationToken ct) =>
+        sesion.EjecutarAsync(() => Liberando(() => CancelarDocumento(documento, motivo, uuidSustituto, claveCertificado)));
 
     public Task<ResultadoArchivos> EntregarArchivosAsync(Documento documento, FormatoArchivo formato, bool incluirContenido, CancellationToken ct) =>
         sesion.EjecutarAsync(() => Liberando(() => Entregar(documento, formato, incluirContenido)));
@@ -250,14 +250,24 @@ public sealed partial class DocumentoGatewayContpaqi(SesionContpaqi sesion, Traz
 
     /// <summary>
     /// Con UUID cancela con <c>fCancelaDocumentoConMotivo</c> (el SAT puede pedir la aceptación del receptor); sin UUID,
-    /// con <c>fCancelaDocumento</c>. Pendiente de probar contra un PAC y un certificado de pruebas.
+    /// con <c>fCancelaDocumento</c>. Con un certificado real, Comercial firma la solicitud de cancelación con el CSD: si no
+    /// tiene guardada la contraseña responde 130229, así que antes se le da con <c>fCancelaDoctoInfo</c>.
     /// </summary>
-    private ResultadoDocumento CancelarDocumento(Documento documento, string? motivo, string? uuidSustituto)
+    private ResultadoDocumento CancelarDocumento(Documento documento, string? motivo, string? uuidSustituto, string? claveCertificado)
     {
         var serie = documento.Serie ?? string.Empty;
         if (Buscar(documento.Concepto, serie, documento.Folio) is null)
         {
             return new ResultadoDocumento(TipoResultadoDocumento.NoEncontrado, Mensaje: $"No existe el documento {documento.Concepto} {serie} {documento.Folio}.");
+        }
+
+        if (motivo is not null && !string.IsNullOrEmpty(claveCertificado))
+        {
+            var datos = traza.Llamar("fCancelaDoctoInfo(contraseña del certificado)", () => SdkNative.fCancelaDoctoInfo(claveCertificado));
+            if (datos != 0)
+            {
+                return ErrorDocumento("fCancelaDoctoInfo", datos);
+            }
         }
 
         var r = motivo is null

@@ -1,5 +1,11 @@
 # Changelog
 
+## Worker 1.5.1
+
+- Al cancelar un CFDI timbrado, el worker entrega a Comercial la contraseña del certificado de la empresa con `fCancelaDoctoInfo`
+  antes de `fCancelaDocumentoConMotivo`. Con un certificado real, Comercial firma la cancelación con el CSD y sin la contraseña
+  responde 130229; el mensaje ahora dice dónde guardarla.
+
 ## Worker 1.5.0 y Central · edición de facturas sin timbrar
 
 - `GET /api/documentos/{id}/movimientos/consultar` devuelve los movimientos de la factura con sus importes; cada uno trae su

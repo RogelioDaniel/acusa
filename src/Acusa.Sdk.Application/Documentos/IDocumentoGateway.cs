@@ -32,7 +32,7 @@ public interface IDocumentoGateway
     /// Cancela un documento. Si está timbrado usa el motivo del SAT (y el UUID que lo sustituye con el motivo 01);
     /// si es un borrador sin timbrar, lo cancela en CONTPAQi sin tocar al SAT.
     /// </summary>
-    Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, CancellationToken ct);
+    Task<ResultadoDocumento> CancelarAsync(Documento documento, string? motivo, string? uuidSustituto, string? claveCertificado, CancellationToken ct);
 
     /// <summary>Movimientos del documento, en su orden.</summary>
     Task<IReadOnlyList<Movimiento>> ListarMovimientosAsync(Documento documento, CancellationToken ct);
